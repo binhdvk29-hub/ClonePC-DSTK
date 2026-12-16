@@ -190,8 +190,7 @@ export function buildHeadlessLaunchArgs({
     args.push(
       '--disable-gpu',
       '--disable-gpu-compositing',
-      '--disable-software-rasterizer',
-      '--blink-settings=imagesEnabled=false'
+      '--disable-software-rasterizer'
     );
   }
 
@@ -654,7 +653,7 @@ export class BrowserPoolManager {
           if (await handleGameJsResponsePaused((m, p) => page.send(m, p), ev)) return;
           const type = ev.resourceType;
           const url = String(ev.request?.url || '').toLowerCase();
-          if (blockHeavyAssets && (type === 'Image' || /\.(png|jpg|jpeg|gif|webp|ico|bmp)(\?|$)/i.test(url))) {
+          if (blockHeavyAssets && (type === 'Image' || /\.(png|jpg|jpeg|gif|webp|ico|bmp|svg)(\?|$)/i.test(url))) {
             await page.send('Fetch.fulfillRequest', {
               requestId: ev.requestId,
               responseCode: 200,

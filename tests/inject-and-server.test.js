@@ -329,6 +329,7 @@ test('buildHeadlessLaunchArgs includes strict low-RAM V8 and Chromium flags', ()
   assert.ok(args.includes('--js-flags=--max-old-space-size=128 --max-semi-space-size=2 --optimize-for-size'));
   assert.ok(args.includes('--aggressive-cache-discard'));
   assert.ok(args.includes('--disable-webgl'));
+  assert.equal(args.includes('--blink-settings=imagesEnabled=false'), false);
 
   const shellArgs = buildHeadlessLaunchArgs({
     port: 9223,
@@ -339,6 +340,7 @@ test('buildHeadlessLaunchArgs includes strict low-RAM V8 and Chromium flags', ()
     isHeadlessShell: true
   });
   assert.equal(shellArgs.includes('--headless=new'), false);
+  assert.equal(shellArgs.includes('--blink-settings=imagesEnabled=false'), false);
   assert.ok(shellArgs.includes('--js-flags=--max-old-space-size=128 --max-semi-space-size=2 --optimize-for-size'));
 });
 

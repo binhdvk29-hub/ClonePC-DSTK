@@ -13,13 +13,13 @@ export const WIREPROXY_TARGETS = {
     asset: 'wireproxy_windows_amd64.tar.gz',
     sha256: 'bce041ea9fe0f8a3351301dcbe29cdf6a523bb25cf9c62f17ebb5699a8051d0f',
     binInArchive: 'wireproxy.exe',
-    targetBinName: 'wireproxy-clonepc.exe'
+    targetBinName: 'wireproxy-dstk.exe'
   },
   'win32-ia32': {
     asset: 'wireproxy_windows_386.tar.gz',
     sha256: '512bd0b724ef50125f00b6d7e978009caa359066ab7f777ae473f734278f326e',
     binInArchive: 'wireproxy.exe',
-    targetBinName: 'wireproxy-clonepc.exe'
+    targetBinName: 'wireproxy-dstk.exe'
   },
   'linux-x64': {
     asset: 'wireproxy_linux_amd64.tar.gz',
@@ -695,7 +695,7 @@ export class AutoWarpManager {
       }
     } catch {}
 
-    const binName = path.basename(this.getBinaryPath() || 'wireproxy-clonepc.exe').toLowerCase();
+    const binName = path.basename(this.getBinaryPath() || 'wireproxy-dstk.exe').toLowerCase();
     for (const pid of savedPids) {
       if (!Number.isInteger(pid) || pid <= 0) continue;
       try {

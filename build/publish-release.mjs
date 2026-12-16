@@ -8,7 +8,7 @@ const ROOT = path.resolve(__dirname, '..');
 const DIST_APP_DIR = path.join(ROOT, 'dist', 'ClonePC');
 const STAGE_UPD_DIR = path.join(ROOT, 'dist', '_upd_stage');
 const OUT_UPDATE_ZIP = path.join(ROOT, 'dist', 'ClonePC-Update.zip');
-const OUT_STANDALONE_ZIP = path.join(ROOT, 'dist', 'ClonePC-Standalone.zip');
+const OUT_STANDALONE_ZIP = path.join(ROOT, 'dist', 'DSTKClone-Standalone.zip');
 
 function makeTagTimestamp() {
   const now = new Date();
@@ -56,13 +56,13 @@ function main() {
     { cwd: ROOT, stdio: 'inherit' }
   );
 
-  // 2. Build lightweight ClonePC-Update.zip (~200KB: ClonePC.exe + app/ + build-meta.json without sourceDir)
+  // 2. Build lightweight ClonePC-Update.zip (~200KB: DSTKClone.exe + app/ + build-meta.json without sourceDir)
   try {
     fs.rmSync(STAGE_UPD_DIR, { recursive: true, force: true });
     fs.mkdirSync(STAGE_UPD_DIR, { recursive: true });
 
     const stagedUpdate = path.join(DIST_APP_DIR, '.update');
-    fs.copyFileSync(path.join(stagedUpdate, 'ClonePC.exe'), path.join(STAGE_UPD_DIR, 'ClonePC.exe'));
+    fs.copyFileSync(path.join(stagedUpdate, 'DSTKClone.exe'), path.join(STAGE_UPD_DIR, 'DSTKClone.exe'));
     if (fs.existsSync(path.join(stagedUpdate, 'app.ico'))) {
       fs.copyFileSync(path.join(stagedUpdate, 'app.ico'), path.join(STAGE_UPD_DIR, 'app.ico'));
     }
@@ -83,7 +83,7 @@ function main() {
     fs.rmSync(STAGE_UPD_DIR, { recursive: true, force: true });
   }
 
-  // 3. Build clean ClonePC-Standalone.zip for new users
+  // 3. Build clean DSTKClone-Standalone.zip for new users
   execFileSync(process.execPath, [path.join(ROOT, 'build', 'package-share.mjs')], {
     cwd: ROOT,
     stdio: 'inherit'
@@ -98,7 +98,7 @@ function main() {
   const notes = customNotes || [
     `Bản cập nhật ${tag} cho **ĐSTK Clone**:`,
     '- Người đang dùng app: mở giao diện Web và bấm **`🔄 Cập nhật App`** để tự động tải và cập nhật trực tiếp từ GitHub (không mất dữ liệu/phiên).',
-    '- Người cài mới: tải **`ClonePC-Standalone.zip`**, giải nén nguyên thư mục `ClonePC` và chạy **`ClonePC.exe`** (không cần cài thêm Node.js).'
+    '- Người cài mới: tải **`DSTKClone-Standalone.zip`**, giải nén nguyên thư mục `ClonePC` và chạy **`DSTKClone.exe`** (không cần cài thêm Node.js).'
   ].join('\n');
 
   console.log(`[Release] Dang upload GitHub Release ${tag} ...`);

@@ -23,7 +23,7 @@ namespace ClonePCLauncher
             using (SHA256 sha = SHA256.Create())
             {
                 byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(baseDir));
-                StringBuilder sb = new StringBuilder("Local\\ClonePCPagesDev_");
+                StringBuilder sb = new StringBuilder("Local\\DSTKClonePC_");
                 for (int i = 0; i < 8; i++) sb.Append(hash[i].ToString("x2"));
                 return sb.ToString();
             }
@@ -66,7 +66,7 @@ namespace ClonePCLauncher
                     {
                         string exeDir = AppDomain.CurrentDomain.BaseDirectory;
                         string dataDir = Path.Combine(exeDir, "data");
-                        int port = portOverride > 0 ? portOverride : LauncherContext.ReadPortFromDb(dataDir, 8787);
+                        int port = portOverride > 0 ? portOverride : LauncherContext.ReadPortFromDb(dataDir, 8797);
                         string browserPath = LauncherContext.ReadBrowserPathFromDb(dataDir);
                         LauncherContext.LaunchAppWindow(port, dataDir, browserPath);
                     }
@@ -104,7 +104,7 @@ namespace ClonePCLauncher
         private string _shutdownToken = string.Empty;
         private volatile bool _isExiting = false;
         private volatile bool _restarting = false;
-        private int _activePort = 8787;
+        private int _activePort = 8797;
 
         public LauncherContext(bool noUi, int portOverride)
         {
@@ -422,7 +422,7 @@ namespace ClonePCLauncher
 
         private bool StartBackend()
         {
-            _activePort = _portOverride > 0 ? _portOverride : ReadPortFromDb(_dataDir, 8787);
+            _activePort = _portOverride > 0 ? _portOverride : ReadPortFromDb(_dataDir, 8797);
             _shutdownToken = Guid.NewGuid().ToString("N");
 
             ProcessStartInfo psi = new ProcessStartInfo();

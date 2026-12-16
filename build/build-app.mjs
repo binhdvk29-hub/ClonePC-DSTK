@@ -6,14 +6,14 @@ import { generateAppIcon } from './generate-icon.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, '..');
-const DIST_DIR = path.join(PROJECT_ROOT, 'dist', 'ClonePC');
+const DIST_DIR = path.join(PROJECT_ROOT, 'dist', 'DSTKClone');
 const UPDATE_DIR = path.join(DIST_DIR, '.update');
 const APP_DIR = path.join(DIST_DIR, 'app');
 const DATA_DIR = path.join(DIST_DIR, 'data');
 const LOGS_DIR = path.join(DIST_DIR, 'logs');
 const BUILD_ASSETS_DIR = path.join(PROJECT_ROOT, 'build', 'assets');
 const CS_SOURCE = path.join(PROJECT_ROOT, 'build', 'launcher', 'ClonePCLauncher.cs');
-const OUT_EXE = path.join(DIST_DIR, 'ClonePC.exe');
+const OUT_EXE = path.join(DIST_DIR, 'DSTKClone.exe');
 
 function findCscExecutable() {
   const winDir = process.env.WINDIR || 'C:\\Windows';
@@ -109,7 +109,7 @@ function compileLauncher(cscPath, buildIco, outExePath) {
     if (details.includes('CS0016') || details.includes('EACCES') || details.includes('EBUSY')) {
       throw new Error('Khong the ghi de file exe vi dang bi khoa. Hay dung --stage hoac nut Cap nhat App.');
     }
-    throw new Error(`Bien dich ClonePC.exe that bai:\n${details || err.message}`);
+    throw new Error(`Bien dich DSTKClone.exe that bai:\n${details || err.message}`);
   }
 }
 
@@ -142,7 +142,7 @@ function writePortableShortcutBatch(distDir) {
     'chcp 65001 >nul',
     'set "EXE_DIR=%~dp0"',
     'set "EXE_DIR=%EXE_DIR:~0,-1%"',
-    'powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=[Environment]::GetFolderPath(\'Desktop\'); $ws=New-Object -ComObject WScript.Shell; $s=$ws.CreateShortcut((Join-Path $d \'ĐSTK Clone.lnk\')); $s.TargetPath=\'%EXE_DIR%\\ClonePC.exe\'; $s.WorkingDirectory=\'%EXE_DIR%\'; $s.IconLocation=\'%EXE_DIR%\\ClonePC.exe,0\'; $s.Description=\'ĐSTK Clone - Treo Clone & Don Tai Nguyen 24/7\'; $s.Save()"',
+    'powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=[Environment]::GetFolderPath(\'Desktop\'); $ws=New-Object -ComObject WScript.Shell; $s=$ws.CreateShortcut((Join-Path $d \'ĐSTK Clone.lnk\')); $s.TargetPath=\'%EXE_DIR%\\DSTKClone.exe\'; $s.WorkingDirectory=\'%EXE_DIR%\'; $s.IconLocation=\'%EXE_DIR%\\DSTKClone.exe,0\'; $s.Description=\'ĐSTK Clone - Treo Clone & Don Tai Nguyen 24/7\'; $s.Save()"',
     'echo Da tao shortcut "ĐSTK Clone" ngoai Desktop!',
     'pause'
   ].join('\r\n');
@@ -188,11 +188,11 @@ function main() {
   const stageMode = forceStage || isFileLocked(OUT_EXE);
 
   if (stageMode) {
-    console.log('[2/4] ClonePC.exe dang chay -> Tu dong dong goi ban cap nhat vao .update/ ...');
+    console.log('[2/4] DSTKClone.exe dang chay -> Tu dong dong goi ban cap nhat vao .update/ ...');
     fs.rmSync(UPDATE_DIR, { recursive: true, force: true });
     fs.mkdirSync(UPDATE_DIR, { recursive: true });
     const stagedAppDir = path.join(UPDATE_DIR, 'app');
-    const stagedExe = path.join(UPDATE_DIR, 'ClonePC.exe');
+    const stagedExe = path.join(UPDATE_DIR, 'DSTKClone.exe');
 
     stageAppTree(stagedAppDir, buildIco, buildMeta);
     fs.copyFileSync(buildIco, path.join(UPDATE_DIR, 'app.ico'));

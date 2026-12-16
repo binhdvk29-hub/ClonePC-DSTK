@@ -367,13 +367,13 @@ test('createAppUpdater detects staged update in portable .update folder', () => 
     const updAppDir = path.join(portableRoot, '.update', 'app', 'src');
     fs.mkdirSync(appDir, { recursive: true });
     fs.mkdirSync(updAppDir, { recursive: true });
-    fs.writeFileSync(path.join(portableRoot, 'ClonePC.exe'), 'old');
+    fs.writeFileSync(path.join(portableRoot, 'DSTKClone.exe'), 'old');
     fs.writeFileSync(path.join(appDir, 'build-meta.json'), JSON.stringify({
       version: '1.0.0',
       buildId: '20261210-100000',
       builtAt: '2026-12-10T10:00:00.000Z'
     }));
-    fs.writeFileSync(path.join(portableRoot, '.update', 'ClonePC.exe'), 'new');
+    fs.writeFileSync(path.join(portableRoot, '.update', 'DSTKClone.exe'), 'new');
     fs.writeFileSync(path.join(updAppDir, 'main.js'), '// main');
     fs.writeFileSync(path.join(portableRoot, '.update', 'build-meta.json'), JSON.stringify({
       version: '1.0.0',
@@ -457,7 +457,7 @@ test('createAppUpdater detects newer GitHub Release and ignores identical releas
     const portableRoot = path.join(dir, 'ClonePC');
     const appDir = path.join(portableRoot, 'app');
     fs.mkdirSync(appDir, { recursive: true });
-    fs.writeFileSync(path.join(portableRoot, 'ClonePC.exe'), 'exe');
+    fs.writeFileSync(path.join(portableRoot, 'DSTKClone.exe'), 'exe');
     fs.writeFileSync(path.join(appDir, 'build-meta.json'), JSON.stringify({
       version: '1.0.0',
       buildId: '20261210-100000',
@@ -533,7 +533,7 @@ test('createAppUpdater falls back to GitHub branch commit zipball when no releas
     const portableRoot = path.join(dir, 'ClonePC');
     const appDir = path.join(portableRoot, 'app');
     fs.mkdirSync(appDir, { recursive: true });
-    fs.writeFileSync(path.join(portableRoot, 'ClonePC.exe'), 'exe');
+    fs.writeFileSync(path.join(portableRoot, 'DSTKClone.exe'), 'exe');
     fs.writeFileSync(path.join(appDir, 'build-meta.json'), JSON.stringify({
       version: '1.0.0',
       buildId: '20261210-100000',
@@ -584,7 +584,7 @@ test('compareVersions and createAppUpdater prevent false alerts and downgrades w
     const portableRoot = path.join(dir, 'ClonePC');
     const appDir = path.join(portableRoot, 'app');
     fs.mkdirSync(appDir, { recursive: true });
-    fs.writeFileSync(path.join(portableRoot, 'ClonePC.exe'), 'exe');
+    fs.writeFileSync(path.join(portableRoot, 'DSTKClone.exe'), 'exe');
     fs.writeFileSync(path.join(appDir, 'build-meta.json'), JSON.stringify({
       version: '1.2.2',
       buildId: '20261212-135000',
@@ -642,7 +642,7 @@ test('compareVersions and createAppUpdater prevent false alerts and downgrades w
     // 3. Legacy timestamp tag on local (e.g. v20261211-234944) vs SemVer v1.2.2 -> if publishedAt is only 35s after builtAt, ignore false alert; if publishedAt is newer by >2m, allow upgrading to v1.2.2!
     const updDir = path.join(portableRoot, '.update');
     fs.mkdirSync(path.join(updDir, 'app', 'src'), { recursive: true });
-    fs.writeFileSync(path.join(updDir, 'ClonePC.exe'), 'exe');
+    fs.writeFileSync(path.join(updDir, 'DSTKClone.exe'), 'exe');
     fs.writeFileSync(path.join(updDir, 'app', 'src', 'main.js'), '// stub');
     fs.writeFileSync(path.join(updDir, 'build-meta.json'), JSON.stringify({
       version: '1.2.2',

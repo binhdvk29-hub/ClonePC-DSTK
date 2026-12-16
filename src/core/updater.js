@@ -34,7 +34,7 @@ export function extractUpdateAssetFromHtml(html, repo, tag) {
     const rawHref = match[1].trim();
     const absUrl = rawHref.startsWith('http') ? rawHref : `https://github.com${rawHref.startsWith('/') ? '' : '/'}${rawHref}`;
     const fileName = decodeURIComponent(absUrl.split('?')[0].split('/').pop() || '');
-    if (/^ClonePC-Update\.zip$/i.test(fileName)) {
+    if (/^(DSTKClone|ClonePC)-Update\.zip$/i.test(fileName)) {
       return { url: absUrl, name: fileName };
     }
     if (!fallback && /update.*\.zip$/i.test(fileName)) {
@@ -137,7 +137,8 @@ function writeApplyUpdatePs1({ portableRoot, nodePid, launcherPid, launchArgs })
     'try {',
     '  Write-UpdLog "Bat dau ap dung ban cap nhat tu $upd"',
     '  Wait-ExitOrKill $nodePid "node.exe"',
-    '  Wait-ExitOrKill $launcherPid "ClonePC.exe"',
+    '  Wait-ExitOrKill $launcherPid "DSTKClone.exe"',
+    '  Wait-ExitOrKill $launcherPid "DSTKClone.exe"',
     '  try {',
     '    $shellExeDir = Join-Path $root "data\\runtime\\chrome-headless-shell"',
     '    $poolDir = Join-Path $root "data\\profiles\\pool-"',
@@ -145,8 +146,9 @@ function writeApplyUpdatePs1({ portableRoot, nodePid, launcherPid, launchArgs })
     '  } catch {}',
     '  Start-Sleep -Milliseconds 350',
     '',
-    '  $srcExe = Join-Path $upd "ClonePC.exe"',
-    '  $dstExe = Join-Path $root "ClonePC.exe"',
+    '  $srcExe = Join-Path $upd "DSTKClone.exe"',
+    '  if (-not (Test-Path $srcExe)) { $srcExe = Join-Path $upd "DSTKClone.exe" }',
+    '  $dstExe = Join-Path $root "DSTKClone.exe"',
     '  if (Test-Path -LiteralPath $srcExe) {',
     '    $copied = $false',
     '    for ($i = 0; $i -lt 10; $i++) {',
@@ -158,7 +160,7 @@ function writeApplyUpdatePs1({ portableRoot, nodePid, launcherPid, launchArgs })
     '        Start-Sleep -Milliseconds 400',
     '      }',
     '    }',
-    '    if (-not $copied) { throw "Khong the ghi de ClonePC.exe sau nhieu lan thu" }',
+    '    if (-not $copied) { throw "Khong the ghi de DSTKClone.exe sau nhieu lan thu" }',
     '  }',
     '',
     '  $srcIco = Join-Path $upd "app.ico"',
@@ -182,7 +184,7 @@ function writeApplyUpdatePs1({ portableRoot, nodePid, launcherPid, launchArgs })
     '  Copy-Item -LiteralPath $srcApp -Destination $dstApp -Recurse -Force',
     '',
     '  Remove-Item -Path $upd -Recurse -Force -ErrorAction SilentlyContinue',
-    '  Write-UpdLog "Cap nhat file hoan tat. Dang khoi dong lai ClonePC.exe..."',
+    '  Write-UpdLog "Cap nhat file hoan tat. Dang khoi dong lai DSTKClone.exe..."',
     '',
     '  if ($launchArgs.Count -gt 0) {',
     '    Start-Process -FilePath $dstExe -ArgumentList $launchArgs -WorkingDirectory $root',
@@ -224,7 +226,7 @@ export function createAppUpdater({
 }) {
   const absProjectRoot = path.resolve(projectRoot);
   const currentMeta = readJsonSafe(path.join(absProjectRoot, 'build-meta.json'));
-  const parentExe = path.join(path.dirname(absProjectRoot), 'ClonePC.exe');
+  const parentExe = fs.existsSync(path.join(path.dirname(absProjectRoot), 'DSTKClone.exe')) ? path.join(path.dirname(absProjectRoot), 'DSTKClone.exe') : path.join(path.dirname(absProjectRoot), 'ClonePC.exe');
   const isPortable = path.basename(absProjectRoot).toLowerCase() === 'app' && fs.existsSync(parentExe);
   const portableRoot = isPortable ? path.dirname(absProjectRoot) : path.join(absProjectRoot, 'dist', 'ClonePC');
 
@@ -248,7 +250,7 @@ export function createAppUpdater({
         ...extraOpts,
         headers: {
           Accept: accept,
-          'User-Agent': 'ClonePC-Updater',
+          'User-Agent': 'DSTKClone-Updater',
           ...(extraOpts.headers || {})
         },
         signal: ctrl.signal
@@ -484,10 +486,10 @@ export function createAppUpdater({
 
         fs.cpSync(path.join(relRoot, 'app'), path.join(updateDir, 'app'), { recursive: true });
 
-        const exeSrc = fs.existsSync(path.join(relRoot, 'ClonePC.exe'))
-          ? path.join(relRoot, 'ClonePC.exe')
-          : (fs.existsSync(path.join(portableRoot, 'ClonePC.exe')) ? path.join(portableRoot, 'ClonePC.exe') : '');
-        if (exeSrc) fs.copyFileSync(exeSrc, path.join(updateDir, 'ClonePC.exe'));
+        const exeSrc = fs.existsSync(path.join(relRoot, 'DSTKClone.exe'))
+          ? path.join(relRoot, 'DSTKClone.exe')
+          : (fs.existsSync(path.join(portableRoot, 'DSTKClone.exe')) ? path.join(portableRoot, 'DSTKClone.exe') : '');
+        if (exeSrc) fs.copyFileSync(exeSrc, path.join(updateDir, 'DSTKClone.exe'));
 
         const icoSrc = fs.existsSync(path.join(relRoot, 'app.ico'))
           ? path.join(relRoot, 'app.ico')
@@ -529,8 +531,8 @@ export function createAppUpdater({
           fs.copyFileSync(path.join(srcRoot, 'README.md'), path.join(stagedAppDir, 'README.md'));
         }
 
-        if (fs.existsSync(path.join(portableRoot, 'ClonePC.exe'))) {
-          fs.copyFileSync(path.join(portableRoot, 'ClonePC.exe'), path.join(updateDir, 'ClonePC.exe'));
+        if (fs.existsSync(path.join(portableRoot, 'DSTKClone.exe'))) {
+          fs.copyFileSync(path.join(portableRoot, 'DSTKClone.exe'), path.join(updateDir, 'DSTKClone.exe'));
         }
         const icoSrc = fs.existsSync(path.join(portableRoot, 'app.ico'))
           ? path.join(portableRoot, 'app.ico')
@@ -569,7 +571,7 @@ export function createAppUpdater({
     const stagedFilesOk = Boolean(
       stagedMeta &&
       fs.existsSync(path.join(updateDir, 'app', 'src', 'main.js')) &&
-      (fs.existsSync(path.join(updateDir, 'ClonePC.exe')) || fs.existsSync(path.join(portableRoot, 'ClonePC.exe')))
+      (fs.existsSync(path.join(updateDir, 'DSTKClone.exe')) || fs.existsSync(path.join(portableRoot, 'DSTKClone.exe')))
     );
     const stagedSemCmp = stagedMeta
       ? compareVersions(stagedMeta.releaseTag || stagedMeta.version, currentMeta?.releaseTag || currentMeta?.version)

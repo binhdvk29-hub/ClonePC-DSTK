@@ -18,7 +18,7 @@ Thư mục này đã được cấu hình sẵn `AGENTS.md`, `package.json` và 
   - **Microsoft Edge** hoặc **Google Chrome** (máy Windows có sẵn Edge).
 - **Khởi động ngay:**
   - Double-click file **`START.bat`** trong thư mục dự án, hoặc mở Terminal chạy `node src/main.js`.
-  - Bảng điều khiển Web Dashboard tự mở tại: **http://127.0.0.1:8787**.
+  - Bảng điều khiển Web Dashboard tự mở tại: **http://127.0.0.1:8797**.
 
 ---
 

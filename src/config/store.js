@@ -270,7 +270,7 @@ export function defaultTransferConfig() {
 
 export function defaultSettings() {
   return {
-    port: 8787,
+    port: 8797,
     gameUrl: DEFAULT_GAME_URL,
     browserPath: '',
     headless: true,
@@ -626,6 +626,10 @@ export class ConfigStore {
       const hasDirect = groups.some((g) => g.id === 'direct');
       const proxyGroups = hasDirect ? groups : [defaultDirectProxyGroup(), ...groups];
       let migrated = false;
+      if (Number(settings.port) === 8787) {
+        settings.port = 8797;
+        migrated = true;
+      }
       if (!parsed.settings || !parsed.settings.autoWarpOptInMigrated) {
         settings.autoWarpEnabled = false;
         settings.autoWarpOptInMigrated = true;
@@ -681,7 +685,7 @@ export class ConfigStore {
   updateSettings(patch = {}) {
     const cur = this.data.settings;
     const next = { ...cur, ...patch };
-    next.port = Math.max(1024, Math.min(65535, Number(next.port) || 8787));
+    next.port = Math.max(1024, Math.min(65535, Number(next.port) || 8797));
     next.maxAccountsPerIp = Math.max(1, Math.min(MAX_ACCOUNTS_PER_IP, Number(next.maxAccountsPerIp) || MAX_ACCOUNTS_PER_IP));
     next.fpsHeadlessMs = Math.max(50, Math.min(500, Number(next.fpsHeadlessMs) || 115));
     next.staggerLoginMs = Math.max(1000, Math.min(30000, Number(next.staggerLoginMs) || 4500));

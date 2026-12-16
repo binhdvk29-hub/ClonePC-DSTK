@@ -5,12 +5,12 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
-const DIST_APP_DIR = path.join(ROOT, 'dist', 'ClonePC');
+const DIST_APP_DIR = path.join(ROOT, 'dist', 'DSTKClone');
 
 const isLite = process.argv.includes('--lite');
 const STAGE_ROOT = path.join(ROOT, 'dist', '_share_stage');
-const STAGE_DIR = path.join(STAGE_ROOT, 'ClonePC');
-const OUT_ZIP = path.join(ROOT, 'dist', isLite ? 'ClonePC-Standalone-Lite.zip' : 'ClonePC-Standalone.zip');
+const STAGE_DIR = path.join(STAGE_ROOT, 'DSTKClone');
+const OUT_ZIP = path.join(ROOT, 'dist', isLite ? 'DSTKClone-Standalone-Lite.zip' : 'DSTKClone-Standalone.zip');
 
 function assertExists(p, msg) {
   if (!fs.existsSync(p)) {
@@ -20,7 +20,7 @@ function assertExists(p, msg) {
 
 function resolveSourceDir() {
   const updDir = path.join(DIST_APP_DIR, '.update');
-  const updExe = path.join(updDir, 'ClonePC.exe');
+  const updExe = path.join(updDir, 'DSTKClone.exe');
   const updMain = path.join(updDir, 'app', 'src', 'main.js');
   const distMetaPath = path.join(DIST_APP_DIR, 'app', 'build-meta.json');
   const updMetaPath = path.join(updDir, 'build-meta.json');
@@ -35,7 +35,7 @@ function resolveSourceDir() {
 function main() {
   console.log('=== Dong goi ĐSTK Clone (Ban Clean Standalone Chay Thang) ===');
   const SRC_APP_DIR = resolveSourceDir();
-  assertExists(path.join(SRC_APP_DIR, 'ClonePC.exe'), 'Chua tim thay ClonePC.exe. Hay chay `node build/build-app.mjs` truoc!');
+  assertExists(path.join(SRC_APP_DIR, 'DSTKClone.exe'), 'Chua tim thay DSTKClone.exe. Hay chay `node build/build-app.mjs` truoc!');
   assertExists(path.join(SRC_APP_DIR, 'app', 'src', 'main.js'), 'Chua tim thay app/src/main.js. Hay chay `node build/build-app.mjs` truoc!');
 
   try {
@@ -43,8 +43,8 @@ function main() {
     fs.mkdirSync(STAGE_DIR, { recursive: true });
 
     // 1. Copy core executable, icon, shortcut helper, and app source
-    console.log(`[1/4] Dang sao chep ClonePC.exe & ma nguon app/ (tu ${SRC_APP_DIR === DIST_APP_DIR ? 'dist/ClonePC' : '.update'})...`);
-    fs.copyFileSync(path.join(SRC_APP_DIR, 'ClonePC.exe'), path.join(STAGE_DIR, 'ClonePC.exe'));
+    console.log(`[1/4] Dang sao chep DSTKClone.exe & ma nguon app/ (tu ${SRC_APP_DIR === DIST_APP_DIR ? 'dist/ClonePC' : '.update'})...`);
+    fs.copyFileSync(path.join(SRC_APP_DIR, 'DSTKClone.exe'), path.join(STAGE_DIR, 'DSTKClone.exe'));
     const icoSrc = fs.existsSync(path.join(SRC_APP_DIR, 'app.ico'))
       ? path.join(SRC_APP_DIR, 'app.ico')
       : path.join(DIST_APP_DIR, 'app.ico');
@@ -93,7 +93,7 @@ function main() {
       '',
       '1. Giai nen NGUYEN THU MUC "ClonePC" ra o dia (VD: D:\\ClonePC).',
       '   (Luu y: Khong chay truc tiep ben trong file .zip)',
-      '2. Mo file ClonePC.exe de khoi dong app (co the chay Tao-Shortcut-Desktop.bat',
+      '2. Mo file DSTKClone.exe de khoi dong app (co the chay Tao-Shortcut-Desktop.bat',
       '   de tao bieu tuong ngoai Desktop).',
       '3. Trong giao dien App:',
       '   - Bam "+ Them Tai Khoan" hoac "Nhap Hang Loat" de them Nick Chinh (MAIN) & Clone.',
@@ -143,7 +143,7 @@ function main() {
     console.log('');
     console.log(`=== Dong goi thanh cong! ===`);
     console.log(`File ZIP  : ${OUT_ZIP} (${zipMb} MB)`);
-    console.log(`Thanh phan: ClonePC.exe + app/ + runtime/node.exe + HUONG-DAN.txt${hasShell ? ' + data/runtime/chrome-headless-shell/' : ''}`);
+    console.log(`Thanh phan: DSTKClone.exe + app/ + runtime/node.exe + HUONG-DAN.txt${hasShell ? ' + data/runtime/chrome-headless-shell/' : ''}`);
     console.log('Da loai bo : data/db.json, data/sessions/, data/profiles/, data/ui-profile/, logs/');
   } finally {
     fs.rmSync(STAGE_ROOT, { recursive: true, force: true });

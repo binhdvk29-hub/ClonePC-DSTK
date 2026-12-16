@@ -1,4 +1,4 @@
-# Clone PC ĐSTK — Siêu Ứng Dụng PC Treo Nhiều Clone & Dồn Tài Nguyên
+# ĐSTK Clone — Siêu Ứng Dụng PC Treo Nhiều Clone & Dồn Tài Nguyên
 
 Ứng dụng PC chạy nền 24/7 **cực kỳ nhẹ** (chạy thuần **Node.js + Microsoft Edge / Chrome Headless qua CDP**, **không cần `npm install`**), đồng bộ link game `https://volamidle.vn/` và lõi AutoPilot `vlmauto-dstk-100` từ bản Android nhưng hoạt động **độc lập hoàn toàn**.
 
@@ -7,7 +7,7 @@
 ## 1. Cách mở thành Dự án riêng trên Antigravity
 Thư mục này đã được cấu hình sẵn `AGENTS.md`, `package.json` và `.gitignore` để hoạt động độc lập:
 1. Mở Antigravity → chọn **Open Folder** (hoặc **Add Workspace**).
-2. Trỏ thẳng tới thư mục: `d:\Clier Võ Lâm Idle\Clone PC ĐSTK`.
+2. Trỏ thẳng tới thư mục: `d:\Clier Võ Lâm Idle\ĐSTK Clone`.
 3. Từ đó mọi chỉnh sửa/nâng cấp bản PC sẽ nằm gọn trong dự án này, **tuyệt đối không ảnh hưởng** tới thư mục code Android (`volam-idle-TEST`).
 
 ---

@@ -52,7 +52,7 @@ async function main() {
   });
 
   console.log('============================================================');
-  console.log('  Clone PC ĐSTK — Multi-Clone Super App (Headless CDP)');
+  console.log('  ĐSTK Clone — Multi-Clone Super App (Headless CDP)');
   console.log(`  Dashboard : http://127.0.0.1:${listenPort}`);
   console.log(`  Data Dir  : ${DATA_DIR}`);
   console.log(`  Game URL  : ${settings.gameUrl}`);

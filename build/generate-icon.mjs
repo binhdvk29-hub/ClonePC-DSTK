@@ -133,11 +133,11 @@ function sampleEmblemPixel(u, v) {
 
   const outerAlpha = clamp01((0.025 - boxD) / 0.05);
 
-  // Navy background gradient (#0b101b -> #1b2847) with subtle top-center sheen
+  // Crimson/burgundy background gradient (#7f1d1d -> #1e0a14) with subtle top-center sheen
   const radial = clamp01(1 - Math.hypot(nx, ny + 0.15) * 0.65);
-  let r = mix(11, 25, v) + radial * 14;
-  let g = mix(16, 39, v) + radial * 18;
-  let b = mix(27, 70, v) + radial * 26;
+  let r = mix(118, 30, v) + radial * 24;
+  let g = mix(24, 10, v) + radial * 8;
+  let b = mix(29, 20, v) + radial * 10;
 
   // Golden border ring (#f59e0b -> #fbbf24)
   const borderMask = clamp01((0.045 - Math.abs(boxD + 0.065)) / 0.032);
@@ -159,14 +159,27 @@ function sampleEmblemPixel(u, v) {
     b = mix(b, 11, aura);
   }
 
-  // Bold geometric "VL" monogram in gold/white-gold
-  const stroke = 0.092;
-  const dV1 = distToSegment(nx, ny, -0.46, -0.34, -0.22, 0.34);
-  const dV2 = distToSegment(nx, ny, -0.22, 0.34, 0.02, -0.34);
-  const dL1 = distToSegment(nx, ny, 0.16, -0.34, 0.16, 0.34);
-  const dL2 = distToSegment(nx, ny, 0.16, 0.34, 0.48, 0.34);
+  // Bold geometric "ĐS" monogram in gold/white-gold
+  const stroke = 0.082;
+  const d1 = distToSegment(nx, ny, -0.44, -0.32, -0.44, 0.32);
+  const d2 = distToSegment(nx, ny, -0.44, -0.32, -0.20, -0.32);
+  const d3 = distToSegment(nx, ny, -0.20, -0.32, -0.08, -0.18);
+  const d4 = distToSegment(nx, ny, -0.08, -0.18, -0.08, 0.18);
+  const d5 = distToSegment(nx, ny, -0.08, 0.18, -0.20, 0.32);
+  const d6 = distToSegment(nx, ny, -0.20, 0.32, -0.44, 0.32);
+  const dBar = distToSegment(nx, ny, -0.56, 0.0, -0.30, 0.0);
 
-  const glyphD = Math.min(dV1, dV2, dL1, dL2);
+  const s1 = distToSegment(nx, ny, 0.46, -0.24, 0.36, -0.32);
+  const s2 = distToSegment(nx, ny, 0.36, -0.32, 0.18, -0.32);
+  const s3 = distToSegment(nx, ny, 0.18, -0.32, 0.10, -0.18);
+  const s4 = distToSegment(nx, ny, 0.10, -0.18, 0.18, -0.02);
+  const s5 = distToSegment(nx, ny, 0.18, -0.02, 0.40, 0.04);
+  const s6 = distToSegment(nx, ny, 0.40, 0.04, 0.48, 0.18);
+  const s7 = distToSegment(nx, ny, 0.48, 0.18, 0.38, 0.32);
+  const s8 = distToSegment(nx, ny, 0.38, 0.32, 0.18, 0.32);
+  const s9 = distToSegment(nx, ny, 0.18, 0.32, 0.08, 0.22);
+
+  const glyphD = Math.min(d1, d2, d3, d4, d5, d6, dBar, s1, s2, s3, s4, s5, s6, s7, s8, s9);
   const glyphMask = clamp01((stroke - glyphD) / 0.035);
   if (glyphMask > 0) {
     const lr = mix(254, 245, v);

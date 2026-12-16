@@ -33,7 +33,7 @@ function resolveSourceDir() {
 }
 
 function main() {
-  console.log('=== Dong goi Clone PC DSTK (Ban Clean Standalone Chay Thang) ===');
+  console.log('=== Dong goi ĐSTK Clone (Ban Clean Standalone Chay Thang) ===');
   const SRC_APP_DIR = resolveSourceDir();
   assertExists(path.join(SRC_APP_DIR, 'ClonePC.exe'), 'Chua tim thay ClonePC.exe. Hay chay `node build/build-app.mjs` truoc!');
   assertExists(path.join(SRC_APP_DIR, 'app', 'src', 'main.js'), 'Chua tim thay app/src/main.js. Hay chay `node build/build-app.mjs` truoc!');

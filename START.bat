@@ -2,7 +2,7 @@
 chcp 65001 >nul
 cd /d "%~dp0"
 echo ============================================================
-echo   Clone PC DSTK - Multi-Clone Super App (Node + CDP)
+echo   DSTK Clone - Multi-Clone Super App (Node + CDP)
 echo ============================================================
 where node >nul 2>&1
 if errorlevel 1 (

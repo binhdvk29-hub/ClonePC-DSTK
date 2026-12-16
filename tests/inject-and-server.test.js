@@ -54,6 +54,9 @@ test('All generated volamidle.vn injection scripts parse with zero syntax errors
   assert.equal(login.includes('#csel'), true);
   assert.equal(login.includes('#csGo'), true);
   assert.equal(login.includes('#tabLockBox'), true);
+  assert.equal(login.includes('equipmentRecoveryNotice'), true);
+  assert.equal(login.includes('lưu bản gốc và khôi phục trang bị'), true);
+  assert.equal(auto.includes('Tự chọn Lưu bản gốc và khôi phục trang bị'), true);
   assert.equal(logout.includes('localGameAuth.logout'), true);
   assert.equal(auto.includes('__TAB__'), false);
   assert.equal(auto.includes('__CFG__'), false);
@@ -98,7 +101,7 @@ test('Dashboard HTTP server serves UI, state API, proxy CRUD, account CRUD, and 
     // Static assets
     const htmlRes = await fetch(`${base}/`);
     assert.equal(htmlRes.status, 200);
-    assert.match(await htmlRes.text(), /Clone PC ĐSTK/);
+    assert.match(await htmlRes.text(), /ĐSTK Clone/);
 
     const jsRes = await fetch(`${base}/app.js`);
     assert.equal(jsRes.status, 200);

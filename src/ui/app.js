@@ -2266,7 +2266,7 @@ async function refreshUpdateStatus(force = false) {
     const badge = document.getElementById('buildBadge');
     if (badge) {
       const verTag = st.currentReleaseTag || (st.currentVersion ? `v${st.currentVersion}` : (st.currentBuildId || 'dev'));
-      badge.dataset.baseText = `Clone PC ĐSTK ${verTag} · Headless CDP`;
+      badge.dataset.baseText = `ĐSTK Clone ${verTag} · Headless CDP`;
       badge.textContent = `${badge.dataset.baseText} · Max ${state.settings?.maxAccountsPerIp || 4}/IP`;
     }
     const btn = document.getElementById('btnUpdateApp');

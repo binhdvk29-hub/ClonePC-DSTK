@@ -137,7 +137,7 @@ namespace ClonePCLauncher
             {
                 MessageBox.Show(
                     "Không tìm thấy Node.js (v22 trở lên) trên máy.\nVui lòng cài đặt Node.js rồi mở lại ứng dụng.",
-                    "Clone PC DSTK",
+                    "ĐSTK Clone",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error
                 );
@@ -148,7 +148,7 @@ namespace ClonePCLauncher
             {
                 MessageBox.Show(
                     "Không tìm thấy mã nguồn khởi động:\n" + _mainJsPath,
-                    "Clone PC DSTK",
+                    "ĐSTK Clone",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error
                 );
@@ -247,7 +247,7 @@ namespace ClonePCLauncher
 
             _trayIcon = new NotifyIcon();
             _trayIcon.Icon = appIcon;
-            _trayIcon.Text = "Clone PC DSTK - Đang chạy nền";
+            _trayIcon.Text = "ĐSTK Clone - Đang chạy nền";
             _trayIcon.ContextMenuStrip = menu;
             _trayIcon.Visible = true;
             _trayIcon.DoubleClick += delegate { OpenAppWindow(); };
@@ -493,7 +493,7 @@ namespace ClonePCLauncher
                 if (!_isExiting && !_restarting)
                 {
                     AppendLog("[SYS] Backend đã dừng bất ngờ (ExitCode=" + proc.ExitCode + ").");
-                    ShowBalloon("Clone PC DSTK", "Backend vừa dừng bất ngờ. Nhấp chuột phải vào biểu tượng khay để khởi động lại.", ToolTipIcon.Warning);
+                    ShowBalloon("ĐSTK Clone", "Backend vừa dừng bất ngờ. Nhấp chuột phải vào biểu tượng khay để khởi động lại.", ToolTipIcon.Warning);
                 }
             };
 
@@ -518,7 +518,7 @@ namespace ClonePCLauncher
             {
                 MessageBox.Show(
                     "Không thể khởi động tiến trình Node.js:\n" + ex.Message,
-                    "Clone PC DSTK",
+                    "ĐSTK Clone",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error
                 );
@@ -532,13 +532,13 @@ namespace ClonePCLauncher
                 {
                     MessageBox.Show(
                         "Backend thoát sớm khi khởi động (mã lỗi " + proc.ExitCode + ").\nVui lòng kiểm tra file logs\\app.log.",
-                        "Clone PC DSTK",
+                        "ĐSTK Clone",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Error
                     );
                     return false;
                 }
-                ShowBalloon("Clone PC DSTK", "Backend đang khởi tạo chậm hơn dự kiến, vui lòng chờ thêm vài giây.", ToolTipIcon.Info);
+                ShowBalloon("ĐSTK Clone", "Backend đang khởi tạo chậm hơn dự kiến, vui lòng chờ thêm vài giây.", ToolTipIcon.Info);
             }
 
             return true;
@@ -638,7 +638,7 @@ namespace ClonePCLauncher
                     Thread.Sleep(300);
                     if (StartBackend())
                     {
-                        ShowBalloon("Clone PC DSTK", "Đã khởi động lại Backend thành công.", ToolTipIcon.Info);
+                        ShowBalloon("ĐSTK Clone", "Đã khởi động lại Backend thành công.", ToolTipIcon.Info);
                     }
                 }
                 finally
@@ -679,12 +679,12 @@ namespace ClonePCLauncher
                     }
                     using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
                     {
-                        ShowBalloon("Clone PC DSTK", okMessage, ToolTipIcon.Info);
+                        ShowBalloon("ĐSTK Clone", okMessage, ToolTipIcon.Info);
                     }
                 }
                 catch (Exception ex)
                 {
-                    ShowBalloon("Clone PC DSTK", "Lỗi gọi lệnh: " + ex.Message, ToolTipIcon.Warning);
+                    ShowBalloon("ĐSTK Clone", "Lỗi gọi lệnh: " + ex.Message, ToolTipIcon.Warning);
                 }
             });
         }

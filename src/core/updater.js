@@ -317,7 +317,7 @@ export function createAppUpdater({
       tag,
       assetUrl: asset?.url || '',
       assetName: asset?.name || 'ClonePC-Update.zip',
-      notes: `Clone PC ĐSTK ${tag}`,
+      notes: `ĐSTK Clone ${tag}`,
       publishedAt: '',
       currentBuiltAtMs,
       baseEmpty

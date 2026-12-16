@@ -117,13 +117,13 @@ function createDesktopShortcut(targetExe, workingDir) {
   const psScript = [
     "$ErrorActionPreference = 'Stop'",
     "$desktop = [Environment]::GetFolderPath('Desktop')",
-    "$lnkPath = Join-Path $desktop 'Clone PC DSTK.lnk'",
+    "$lnkPath = Join-Path $desktop 'ĐSTK Clone.lnk'",
     "$ws = New-Object -ComObject WScript.Shell",
     "$sc = $ws.CreateShortcut($lnkPath)",
     `$sc.TargetPath = '${targetExe.replace(/'/g, "''")}'`,
     `$sc.WorkingDirectory = '${workingDir.replace(/'/g, "''")}'`,
     `$sc.IconLocation = '${targetExe.replace(/'/g, "''")},0'`,
-    "$sc.Description = 'Clone PC DSTK - Treo Clone & Don Tai Nguyen 24/7'",
+    "$sc.Description = 'ĐSTK Clone - Treo Clone & Don Tai Nguyen 24/7'",
     "$sc.Save()",
     "Write-Output $lnkPath"
   ].join('; ');
@@ -142,8 +142,8 @@ function writePortableShortcutBatch(distDir) {
     'chcp 65001 >nul',
     'set "EXE_DIR=%~dp0"',
     'set "EXE_DIR=%EXE_DIR:~0,-1%"',
-    'powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=[Environment]::GetFolderPath(\'Desktop\'); $ws=New-Object -ComObject WScript.Shell; $s=$ws.CreateShortcut((Join-Path $d \'Clone PC DSTK.lnk\')); $s.TargetPath=\'%EXE_DIR%\\ClonePC.exe\'; $s.WorkingDirectory=\'%EXE_DIR%\'; $s.IconLocation=\'%EXE_DIR%\\ClonePC.exe,0\'; $s.Description=\'Clone PC DSTK - Treo Clone & Don Tai Nguyen 24/7\'; $s.Save()"',
-    'echo Da tao shortcut "Clone PC DSTK" ngoai Desktop!',
+    'powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=[Environment]::GetFolderPath(\'Desktop\'); $ws=New-Object -ComObject WScript.Shell; $s=$ws.CreateShortcut((Join-Path $d \'ĐSTK Clone.lnk\')); $s.TargetPath=\'%EXE_DIR%\\ClonePC.exe\'; $s.WorkingDirectory=\'%EXE_DIR%\'; $s.IconLocation=\'%EXE_DIR%\\ClonePC.exe,0\'; $s.Description=\'ĐSTK Clone - Treo Clone & Don Tai Nguyen 24/7\'; $s.Save()"',
+    'echo Da tao shortcut "ĐSTK Clone" ngoai Desktop!',
     'pause'
   ].join('\r\n');
   fs.writeFileSync(path.join(distDir, 'Tao-Shortcut-Desktop.bat'), batContent, 'utf8');
@@ -157,7 +157,7 @@ function main() {
   const tagArg = rawArgs.find((a) => a.startsWith('--tag=')) || '';
   const releaseTag = tagArg ? tagArg.slice(6).trim() : '';
 
-  console.log('=== Build Clone PC DSTK (Windows Desktop Portable) ===');
+  console.log('=== Build ĐSTK Clone (Windows Desktop Portable) ===');
 
   const cscPath = findCscExecutable();
   if (!cscPath) {

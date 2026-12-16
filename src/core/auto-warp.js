@@ -42,7 +42,7 @@ export const WIREPROXY_TARGETS = {
 };
 
 const WARP_FALLBACK_PORTS = [4500, 2408, 500];
-const MAX_ACCOUNTS_PER_IP_SAFE = 8;
+const MAX_ACCOUNTS_PER_IP_SAFE = 4;
 export const MAX_WARP_TUNNELS = 16;
 
 export function getWireproxyTargetSpec(platform = process.platform, arch = process.arch) {
@@ -1034,7 +1034,7 @@ export class AutoWarpManager {
           if (deduped.length < candidateList.length) {
             await this._killTunnelProc(tunnel);
             this._log(
-              `⚠️ Auto-WARP #${nextIdx} ra trùng IP (${tunnel.exitIp}) → tự hủy để đảm bảo ≤ 8 acc/IP thật!`,
+              `⚠️ Auto-WARP #${nextIdx} ra trùng IP (${tunnel.exitIp}) → tự hủy để đảm bảo ≤ 4 acc/IP thật!`,
               'warn'
             );
             break;
@@ -1081,7 +1081,7 @@ export class AutoWarpManager {
     tunnel.lastIpFullAt = Date.now();
     tunnel.nextExpandProbeAt = Date.now() + 10 * 60_000;
     this._log(
-      `⚠️ [${groupId}] Exit IP ${tunnel.exitIp} báo ip_du (đã đầy 8 acc ở server game) → hạ giới hạn nhóm xuống ${tunnel.dynamicCap}/${tunnel.baseMaxOnline} slot (acc dư tự chuyển về IP Gốc xoay ca, tự dò lại sau 10p)`,
+      `⚠️ [${groupId}] Exit IP ${tunnel.exitIp} báo ip_du (đã đầy 4 acc ở server game) → hạ giới hạn nhóm xuống ${tunnel.dynamicCap}/${tunnel.baseMaxOnline} slot (acc dư tự chuyển về IP Gốc xoay ca, tự dò lại sau 10p)`,
       'warn'
     );
     if (prevCap !== tunnel.dynamicCap) this._emit();

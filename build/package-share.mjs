@@ -33,7 +33,7 @@ function resolveSourceDir() {
 }
 
 function main() {
-  console.log('=== Dong goi Clone PC pages.dev (Ban Clean Standalone Chay Thang) ===');
+  console.log('=== Dong goi Clone PC DSTK (Ban Clean Standalone Chay Thang) ===');
   const SRC_APP_DIR = resolveSourceDir();
   assertExists(path.join(SRC_APP_DIR, 'ClonePC.exe'), 'Chua tim thay ClonePC.exe. Hay chay `node build/build-app.mjs` truoc!');
   assertExists(path.join(SRC_APP_DIR, 'app', 'src', 'main.js'), 'Chua tim thay app/src/main.js. Hay chay `node build/build-app.mjs` truoc!');
@@ -98,7 +98,7 @@ function main() {
       '3. Trong giao dien App:',
       '   - Bam "+ Them Tai Khoan" hoac "Nhap Hang Loat" de them Nick Chinh (MAIN) & Clone.',
       '   - Bam "Preset Farm Gon KNB" neu muon chay luong DT + Pho Ban + Mua KNB + Dai Hong Bao + Boss HK + Don Thu.',
-      '   - Bam "Chay Tat Ca" de bat dau treo tu dong (toi da 8 acc/IP).',
+      '   - Bam "Chay Tat Ca" de bat dau treo tu dong (toi da 4 acc/IP).',
       '4. Khi khong treo nua, bam nut "Thoat App" mau do tren thanh cong cu',
       '   (hoac chuot phai bieu tuong duoi khay he thong -> Thoat hoan toan)',
       '   de tat sach trinh duyet ao va giai phong 100% RAM.',

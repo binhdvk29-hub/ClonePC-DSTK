@@ -47,7 +47,7 @@ function main() {
   const tag = tagArg ? tagArg.slice(6).trim() : getDefaultSemverTag();
   const customNotes = notesArg ? notesArg.slice(8).trim() : '';
 
-  console.log(`=== Phat hanh Clone PC pages.dev (${tag}) ===`);
+  console.log(`=== Phat hanh Clone PC DSTK (${tag}) ===`);
 
   // 1. Stage local portable build stamped with releaseTag + commitSha
   execFileSync(
@@ -96,7 +96,7 @@ function main() {
 
   // 4. Create & upload GitHub Release via gh CLI
   const notes = customNotes || [
-    `Bản cập nhật ${tag} cho **Clone PC pages.dev**:`,
+    `Bản cập nhật ${tag} cho **Clone PC DSTK**:`,
     '- Người đang dùng app: mở giao diện Web và bấm **`🔄 Cập nhật App`** để tự động tải và cập nhật trực tiếp từ GitHub (không mất dữ liệu/phiên).',
     '- Người cài mới: tải **`ClonePC-Standalone.zip`**, giải nén nguyên thư mục `ClonePC` và chạy **`ClonePC.exe`** (không cần cài thêm Node.js).'
   ].join('\n');
@@ -111,7 +111,7 @@ function main() {
       OUT_UPDATE_ZIP,
       OUT_STANDALONE_ZIP,
       '--title',
-      `Clone PC pages.dev ${tag}`,
+      `Clone PC DSTK ${tag}`,
       '--notes',
       notes
     ],

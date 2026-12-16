@@ -7,7 +7,7 @@ import { buildPreloadScript } from '../inject/stealth-loop.js';
 import { buildLoginAndProbeScript, buildCleanLogoutScript, buildScanCharNameScript } from '../inject/login-step.js';
 import { buildAutoPilotInjectScript, buildPushAutoConfigScript, SCRIPT_VER } from '../inject/autopilot-core.js';
 import { buildCloneSendMailScript, buildMainClaimMailScript } from '../inject/transfer-mail-market.js';
-import { compactFarmPreset, normalizeSectInfo } from '../config/store.js';
+import { MAX_ACCOUNTS_PER_IP, compactFarmPreset, normalizeSectInfo } from '../config/store.js';
 import {
   AutoWarpManager,
   MAX_WARP_TUNNELS,
@@ -172,13 +172,13 @@ export class Coordinator extends EventEmitter {
     return this.store.listProxyGroups().map((g) => {
       if (g.id === 'direct') {
         if (this._sharedDirectCapHint && Date.now() < this._sharedDirectCapHint.expiresAt) {
-          const hintCap = Math.max(1, Math.min(g.maxOnline || 8, this._sharedDirectCapHint.cap));
-          if (hintCap < (g.maxOnline || 8)) {
+          const hintCap = Math.max(1, Math.min(g.maxOnline || MAX_ACCOUNTS_PER_IP, this._sharedDirectCapHint.cap));
+          if (hintCap < (g.maxOnline || MAX_ACCOUNTS_PER_IP)) {
             return {
               ...g,
               maxOnline: hintCap,
               ipLimited: true,
-              lastError: `IP dùng chung thiết bị khác (tạm chia sẻ ${hintCap}/8)`
+              lastError: `IP dùng chung thiết bị khác (tạm chia sẻ ${hintCap}/${MAX_ACCOUNTS_PER_IP})`
             };
           }
         }
@@ -192,12 +192,12 @@ export class Coordinator extends EventEmitter {
           ...g,
           proxyUrl: '',
           maxOnline: 0,
-          baseMaxOnline: g.maxOnline || 8,
+          baseMaxOnline: g.maxOnline || MAX_ACCOUNTS_PER_IP,
           ipLimited: false,
           lastError: info?.lastError || ''
         };
       }
-      const baseMax = Math.min(g.maxOnline || 8, info.baseMaxOnline || 8);
+      const baseMax = Math.min(g.maxOnline || MAX_ACCOUNTS_PER_IP, info.baseMaxOnline || MAX_ACCOUNTS_PER_IP);
       const dynCap = Math.min(baseMax, Number.isFinite(Number(info.maxOnline)) ? Number(info.maxOnline) : baseMax);
       return {
         ...g,
@@ -243,7 +243,7 @@ export class Coordinator extends EventEmitter {
       assignedCountByGroup.set(pid, (assignedCountByGroup.get(pid) || 0) + 1);
     }
 
-    const maxPerIp = Math.max(1, Math.min(8, Number(settings.maxAccountsPerIp) || 8));
+    const maxPerIp = Math.max(1, Math.min(MAX_ACCOUNTS_PER_IP, Number(settings.maxAccountsPerIp) || MAX_ACCOUNTS_PER_IP));
     const persistedExtraSlots = mergedPersisted
       .filter((g) => g.id !== 'direct' && Boolean(g.proxyUrl))
       .reduce((sum, g) => {
@@ -277,7 +277,7 @@ export class Coordinator extends EventEmitter {
     const accounts = this.store.listAccounts();
     const rawProxyGroups = this.store.listProxyGroups();
     const persistedIds = new Set(rawProxyGroups.map((g) => g.id));
-    const maxPerIp = Math.max(1, Math.min(8, Number(settings.maxAccountsPerIp) || 8));
+    const maxPerIp = Math.max(1, Math.min(MAX_ACCOUNTS_PER_IP, Number(settings.maxAccountsPerIp) || MAX_ACCOUNTS_PER_IP));
     const wgGroups = this.schedulerRunning
       ? rawProxyGroups.filter((g) => g.type === 'wireguard' && g.wgConfig)
       : [];
@@ -1322,11 +1322,11 @@ export class Coordinator extends EventEmitter {
             return;
           }
           rt.ipFullStreak = (rt.ipFullStreak || 0) + 1;
-          rt.error = probe.loginError || `IP đã đủ 8 tài khoản đang chơi (ip_du · PC đang ${confirmedInGameCount})`;
+          rt.error = probe.loginError || `IP đã đủ ${MAX_ACCOUNTS_PER_IP} tài khoản đang chơi (ip_du · PC đang ${confirmedInGameCount})`;
           if (rt.ipFullStreak >= 2 && this.schedulerRunning && !rt.finishingOut) {
             const topoIp = this._getEffectiveTopology();
             const curGroupObj = topoIp.proxyGroups.find((g) => g.id === curGroupId);
-            const maxCap = Math.max(1, Math.min(8, Number(curGroupObj?.maxOnline) || 8));
+            const maxCap = Math.max(1, Math.min(MAX_ACCOUNTS_PER_IP, Number(curGroupObj?.maxOnline) || MAX_ACCOUNTS_PER_IP));
             const sharedMsg = confirmedInGameCount < maxCap
               ? `⚠️ [${acc.username}] Nhóm "${curGroupObj?.name || curGroupId}" mới có ${confirmedInGameCount}/${maxCap} acc trên PC nhưng server báo IP đủ 8 (ip_du) — có thiết bị/app khác dùng chung IP hoặc phiên cũ chưa thoát. Tạm nghỉ 90s giải phóng RAM!`
               : `⚠️ [${acc.username}] Nhóm "${curGroupObj?.name || curGroupId}" đã đủ ${confirmedInGameCount}/${maxCap} acc online (ip_du) → tạm chờ 90s!`;
@@ -1337,7 +1337,7 @@ export class Coordinator extends EventEmitter {
               };
             }
             this._ipCooldownUntil.set(accountId, Date.now() + 90_000);
-            const waitErr = `Tạm chờ 90s do IP đủ 8 phiên (PC: ${confirmedInGameCount}/${maxCap})`;
+            const waitErr = `Tạm chờ 90s do IP đủ ${MAX_ACCOUNTS_PER_IP} phiên (PC: ${confirmedInGameCount}/${maxCap})`;
             this._log(accountId, sharedMsg, 'warn');
             await this.stopAccount(accountId, { gracefulLogout: false }).catch(() => {});
             rt.status = 'ERROR';
@@ -1663,7 +1663,7 @@ export class Coordinator extends EventEmitter {
   }
 
   /**
-   * Starts Shift Scheduler across all Proxy Groups (enforcing <= 8 acc/IP automatically).
+   * Starts Shift Scheduler across all Proxy Groups (enforcing <= 4 acc/IP automatically).
    */
   async startAllWithShiftPlan() {
     this.manualPausedIds.clear();
@@ -1699,7 +1699,7 @@ export class Coordinator extends EventEmitter {
           this.startAccount(acc.id).catch(() => {});
         }
       }
-      this._log(null, 'Đã khởi động điều phối Xoay Ca cố định (giới hạn an toàn <= 8 acc/IP)');
+      this._log(null, 'Đã khởi động điều phối Xoay Ca cố định (giới hạn an toàn <= 4 acc/IP)');
       this._emitState();
       return;
     }
@@ -1707,7 +1707,7 @@ export class Coordinator extends EventEmitter {
     await this._runSchedulerStep().catch(() => {});
     const modeLabel = settings.schedulerMode === 'KEEP_ALL_RUNNING'
       ? 'Đã khởi động điều phối Duy trì chạy tất cả các acc (tôn trọng <= X acc/IP & ngưỡng máy)'
-      : 'Đã khởi động điều phối Cuốn Chiếu + Boss HK (giới hạn an toàn <= 8 acc/IP)';
+      : 'Đã khởi động điều phối Cuốn Chiếu + Boss HK (giới hạn an toàn <= 4 acc/IP)';
     this._log(null, modeLabel);
     this._emitState();
   }
@@ -1721,7 +1721,7 @@ export class Coordinator extends EventEmitter {
     );
     const gp = plan.get(groupId);
     if (!gp || gp.shifts.length <= 1) {
-      throw new Error('Nhóm IP này chỉ có 1 ca (<= 8 acc), không cần xoay ca.');
+      throw new Error('Nhóm IP này chỉ có 1 ca (<= 4 acc), không cần xoay ca.');
     }
 
     const cur = this.shiftState.get(groupId) || { currentShiftIdx: 0, startedAt: Date.now() };
@@ -2065,7 +2065,7 @@ export class Coordinator extends EventEmitter {
               await this.runTransferForAccount(acc.id).catch(() => {});
             }
             await this.stopAccount(acc.id, { gracefulLogout: true }).catch(() => {});
-            this._log(acc.id, `📉 [8 <-> 16] [${acc.username}] Đã xong việc ngày → tự thoát giảm RAM/CPU`);
+            this._log(acc.id, `📉 [4 <-> 8] [${acc.username}] Đã xong việc ngày → tự thoát giảm RAM/CPU`);
           }
         }
       }
@@ -2828,7 +2828,7 @@ export class Coordinator extends EventEmitter {
       if (existingMiss) continue;
 
       const rt = this.workers.get(acc.id);
-      let reason = 'Chưa kịp đến lượt xoay ca 30p Boss HK (giới hạn 8 acc/IP)';
+      let reason = 'Chưa kịp đến lượt xoay ca 30p Boss HK (giới hạn 4 acc/IP)';
       if (!this.schedulerRunning) {
         reason = 'Chưa bật chạy hệ thống (Scheduler dừng)';
       } else if (rt && rt.status === 'ERROR') {

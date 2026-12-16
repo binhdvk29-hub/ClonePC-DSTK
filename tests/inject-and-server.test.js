@@ -98,7 +98,7 @@ test('Dashboard HTTP server serves UI, state API, proxy CRUD, account CRUD, and 
     // Static assets
     const htmlRes = await fetch(`${base}/`);
     assert.equal(htmlRes.status, 200);
-    assert.match(await htmlRes.text(), /Clone PC pages\.dev/);
+    assert.match(await htmlRes.text(), /Clone PC ĐSTK/);
 
     const jsRes = await fetch(`${base}/app.js`);
     assert.equal(jsRes.status, 200);
@@ -715,11 +715,11 @@ test('buildVisibleLaunchArgs launches standalone app window directly at gameUrl 
   const directArgs = buildVisibleLaunchArgs({
     port: 9333,
     userDataDir: 'C:\\tmp\\inspect-1',
-    gameUrl: 'https://volamidle.pages.dev',
+    gameUrl: 'https://volamidle.vn/',
     proxyGroup: { proxyUrl: 'socks5://127.0.0.1:41000' },
     needsAuth: false
   });
-  assert.ok(directArgs.includes('--app=https://volamidle.pages.dev'));
+  assert.ok(directArgs.includes('--app=https://volamidle.vn/'));
   assert.equal(directArgs.includes('--app=about:blank'), false);
   assert.ok(directArgs.includes('--disable-background-networking'));
   assert.ok(directArgs.includes('--renderer-process-limit=1'));
@@ -727,7 +727,7 @@ test('buildVisibleLaunchArgs launches standalone app window directly at gameUrl 
   const authArgs = buildVisibleLaunchArgs({
     port: 9334,
     userDataDir: 'C:\\tmp\\inspect-2',
-    gameUrl: 'https://volamidle.pages.dev',
+    gameUrl: 'https://volamidle.vn/',
     proxyGroup: { proxyUrl: 'http://1.2.3.4:8080', username: 'u', password: 'p' },
     needsAuth: true
   });

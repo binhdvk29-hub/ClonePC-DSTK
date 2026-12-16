@@ -818,7 +818,7 @@ export function selectBossHkWavePlan({
     : (['RELAY_WAVE', 'ALL_GROUPS_BURST'].includes(modeSetting) ? modeSetting : 'RELAY_WAVE');
 
   const baseMaxTabs = Number(settings?.maxConcurrentTabs || 0);
-  const burstMaxTabs = Math.max(8, Number(settings?.bossHkBurstMaxTabs || 16));
+  const burstMaxTabs = Math.max(MAX_ACCOUNTS_PER_IP, Number(settings?.bossHkBurstMaxTabs || 8));
   const smartScale = Boolean(settings?.smartScale8to16);
   const globalBossCap = (effectiveMode === 'ALL_GROUPS_BURST' || smartScale)
     ? Math.max(baseMaxTabs || MAX_ACCOUNTS_PER_IP, burstMaxTabs)

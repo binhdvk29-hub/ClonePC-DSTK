@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { MAX_WARP_TUNNELS, parseWireGuardConf } from '../core/auto-warp.js';
 
 export const DEFAULT_GAME_URL = 'https://volamidle.vn/';
-export const MAX_ACCOUNTS_PER_IP = 8;
+export const MAX_ACCOUNTS_PER_IP = 4;
 
 export const EVENT_EXCHANGE_ITEMS = [
   { key: 'dhb', label: 'Đại Hồng Bao', desc: 'Mở ra KNB không khóa' },
@@ -24,8 +24,7 @@ const SECT_ALIAS_LIST = [
   { abbr: 'CB', label: 'Cái Bang', keys: ['cai bang', 'gaibang', 'gb', 'cb'] },
   { abbr: 'TN', label: 'Thiên Nhẫn', keys: ['thien nhan', 'tianren', 'tr', 'tn'] },
   { abbr: 'VĐ', label: 'Võ Đang', keys: ['vo dang', 'wudang', 'wd', 'vd'] },
-  { abbr: 'CL', label: 'Côn Lôn', keys: ['con lon', 'con luan', 'kunlun', 'kl', 'cl'] },
-  { abbr: 'HS', label: 'Hoa Sơn', keys: ['hoa son', 'huashan', 'hs'] }
+  { abbr: 'CL', label: 'Côn Lôn', keys: ['con lon', 'con luan', 'kunlun', 'kl', 'cl'] }
 ];
 
 export function normalizeSectInfo({ sectShort = '', sectName = '', mainSkill = '' } = {}) {
@@ -131,8 +130,26 @@ export function defaultAutoConfig(role = 'CLONE') {
     autoBuyKnbQty: 0,
     autoRewards: true,
     farmAutoByLevel: true,
+    farmZone: 0,
+    farmAlt: 0,
+    mainSkillName: '',
     towerKiteMode: 'auto',
+    targetPriority: 'near',
+    antiLagCorner: true,
+    antiLagDelaySec: 12,
+    autoUseTt: true,
+    autoUseTtsp: true,
+    autoUseQht: false,
+    autoBuyTt: false,
+    autoBuyTtsp: false,
+    autoBuyQht: false,
+    buyQtyTt: 1,
+    buyQtyTtsp: 1,
+    buyQtyQht: 1,
+    afterDailyMode: 'farm',
     autoSellTown: true,
+    ensureAutoCombat: true,
+    autoRide: false,
     evChristmasCheckIn: true,
     evChristmasEscort: true,
     evChristmasBoss: true,
@@ -197,8 +214,26 @@ export function compactFarmPreset() {
     autoBuyKnbQty: 0,
     autoRewards: true,
     farmAutoByLevel: true,
+    farmZone: 0,
+    farmAlt: 0,
+    mainSkillName: '',
     towerKiteMode: 'auto',
+    targetPriority: 'near',
+    antiLagCorner: true,
+    antiLagDelaySec: 12,
+    autoUseTt: true,
+    autoUseTtsp: true,
+    autoUseQht: false,
+    autoBuyTt: false,
+    autoBuyTtsp: false,
+    autoBuyQht: false,
+    buyQtyTt: 1,
+    buyQtyTtsp: 1,
+    buyQtyQht: 1,
+    afterDailyMode: 'farm',
     autoSellTown: true,
+    ensureAutoCombat: true,
+    autoRide: false,
     evChristmasCheckIn: true,
     evChristmasEscort: true,
     evChristmasBoss: true,
@@ -227,7 +262,7 @@ export function defaultTransferConfig() {
     targetMainCharName: '',
     keepKnb: 0,
     sendKnbThreshold: 1000,
-    categories: ['knb', 'dophotim'],
+    categories: ['knb'],
     intervalMinutes: 60,
     transferAfterDaily: true
   };
@@ -249,7 +284,7 @@ export function defaultSettings() {
     smartScale8to16: false,
     autoScaleTabsWithWg: true,
     deviceIdSeed: '',
-    maxConcurrentTabs: 8,
+    maxConcurrentTabs: 4,
     fpsHeadlessMs: 115,
     staggerLoginMs: 4500,
     softReloadMinutes: 120,
@@ -264,7 +299,7 @@ export function defaultSettings() {
     bossHkMode: 'AUTO',
     bossHkPrepMinutes: 3,
     bossHkMaxFightMinutes: 0,
-    bossHkBurstMaxTabs: 16,
+    bossHkBurstMaxTabs: 8,
     autoWarpEnabled: false,
     autoWarpOptInMigrated: true,
     autoWarpMaxTunnels: 1,
@@ -281,7 +316,7 @@ export function defaultDirectProxyGroup() {
     username: '',
     password: '',
     maxOnline: MAX_ACCOUNTS_PER_IP,
-    notes: 'Mạng trực tiếp của máy PC (tối đa 8 acc online cùng lúc / IP).'
+    notes: 'Mạng trực tiếp của máy PC (tối đa 4 acc online cùng lúc / IP).'
   };
 }
 
@@ -679,7 +714,7 @@ export class ConfigStore {
     next.bossHkPrepMinutes = Math.max(1, Math.min(10, Number(next.bossHkPrepMinutes) || 3));
     const maxFightParsed = Number(patch.bossHkMaxFightMinutes !== undefined ? patch.bossHkMaxFightMinutes : next.bossHkMaxFightMinutes);
     next.bossHkMaxFightMinutes = Number.isFinite(maxFightParsed) ? Math.max(0, Math.min(30, Math.floor(maxFightParsed))) : 0;
-    next.bossHkBurstMaxTabs = Math.max(8, Math.min(128, Number(next.bossHkBurstMaxTabs) || 16));
+    next.bossHkBurstMaxTabs = Math.max(4, Math.min(128, Number(next.bossHkBurstMaxTabs) || 8));
     next.autoWarpEnabled = Boolean(next.autoWarpEnabled);
     next.autoWarpOptInMigrated = true;
     next.autoWarpMaxTunnels = Math.max(1, Math.min(MAX_WARP_TUNNELS, Math.floor(Number(next.autoWarpMaxTunnels) || 1)));
@@ -862,7 +897,7 @@ export class ConfigStore {
 
   exportAccountsText() {
     const header = [
-      '# Clone PC / Android pages.dev - File luu danh sach tai khoan',
+      '# Clone PC / Android DSTK - File luu danh sach tai khoan',
       '# Dinh dang: username|password|role(MAIN/CLONE)|proxyGroupId|charName|keepRunning(1/0)'
     ];
     const lines = this.data.accounts.map((acc) => [

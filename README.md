@@ -1,13 +1,13 @@
-# Clone PC pages.dev — Siêu Ứng Dụng PC Treo Nhiều Clone & Dồn Tài Nguyên
+# Clone PC ĐSTK — Siêu Ứng Dụng PC Treo Nhiều Clone & Dồn Tài Nguyên
 
-Ứng dụng PC chạy nền 24/7 **cực kỳ nhẹ** (chạy thuần **Node.js + Microsoft Edge / Chrome Headless qua CDP**, **không cần `npm install`**), đồng bộ link game `https://volamidle.pages.dev` và lõi AutoPilot `vlmauto-107` từ bản Android nhưng hoạt động **độc lập hoàn toàn**.
+Ứng dụng PC chạy nền 24/7 **cực kỳ nhẹ** (chạy thuần **Node.js + Microsoft Edge / Chrome Headless qua CDP**, **không cần `npm install`**), đồng bộ link game `https://volamidle.vn/` và lõi AutoPilot `vlmauto-dstk-100` từ bản Android nhưng hoạt động **độc lập hoàn toàn**.
 
 ---
 
 ## 1. Cách mở thành Dự án riêng trên Antigravity
 Thư mục này đã được cấu hình sẵn `AGENTS.md`, `package.json` và `.gitignore` để hoạt động độc lập:
 1. Mở Antigravity → chọn **Open Folder** (hoặc **Add Workspace**).
-2. Trỏ thẳng tới thư mục: `d:\Clier Võ Lâm Idle\Clone PC pages.dev`.
+2. Trỏ thẳng tới thư mục: `d:\Clier Võ Lâm Idle\Clone PC ĐSTK`.
 3. Từ đó mọi chỉnh sửa/nâng cấp bản PC sẽ nằm gọn trong dự án này, **tuyệt đối không ảnh hưởng** tới thư mục code Android (`volam-idle-TEST`).
 
 ---
@@ -22,14 +22,14 @@ Thư mục này đã được cấu hình sẵn `AGENTS.md`, `package.json` và 
 
 ---
 
-## 3. Hai phương án xử lý giới hạn 8 acc / 1 IP (An toàn, không bị khóa nick)
+## 3. Hai phương án xử lý giới hạn 4 acc / 1 IP (An toàn, không bị khóa nick)
 
 Game chặn quá **8 tài khoản online cùng lúc trên 1 IP**. Ứng dụng hỗ trợ 2 phương án an toàn tuyệt đối (không giả mạo request, không can thiệp kiểm tra `Dx()`/`Px()` của game):
 
 ### Phương án 1: Xoay Ca Tự Động ≤ 8 acc / IP (Chi phí 0đ — không cần Proxy)
 Phù hợp nếu bạn chỉ dùng mạng nhà (1 IP gốc) nhưng muốn nuôi 15–30 Clone:
 1. Thêm tất cả Clone + 1 Nick Chính (Main) vào cùng nhóm **`IP Gốc (direct)`**.
-2. Vào **Cài Đặt PC** → bật **Tự Xoay ca khi > 8 acc/IP** và **Đổi ca sớm khi xong Dã Tẩu & đã dồn Thư** (thời lượng mỗi ca gợi ý: `90 phút`).
+2. Vào **Cài Đặt PC** → bật **Tự Xoay ca khi > 4 acc/IP** và **Đổi ca sớm khi xong Dã Tẩu & đã dồn Thư** (thời lượng mỗi ca gợi ý: `90 phút`).
 3. Bấm **Chạy Tất Cả**:
    - Hệ thống tự giữ **1 Nick Chính** online nhận đồ, còn lại tự chia thành từng đợt **tối đa 7 Clone / Ca** (tổng luôn **≤ 8 acc online**).
    - Khi xong Dã Tẩu/Hoạt động ngày hoặc hết giờ Ca → Hệ thống tự **Gửi Thư dồn hết Bạc + Đồ quý về Main** → **Đăng xuất sạch (`#loY`)** → Nghỉ vài giây rồi tự mở **Ca kế tiếp**.

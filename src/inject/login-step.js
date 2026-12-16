@@ -188,8 +188,10 @@ export function buildLoginAndProbeScript({
   } catch (eLive) {}
 
   var menuEl = document.getElementById('u20menu');
-  if (live || isVis(menuEl)) {
-    var detectedName = String((live && live.name) || window.__pcCharName || '').trim();
+  var heroNameEl = document.getElementById('heroName');
+  var heroTxt = heroNameEl ? String(heroNameEl.textContent || '').trim() : '';
+  if (live || isVis(menuEl) || (heroTxt.length > 0 && !isVis(gate) && !isVis(csel) && !isVis(appLoading))) {
+    var detectedName = String((live && live.name) || heroTxt || window.__pcCharName || '').trim();
     if (detectedName) window.__pcCharName = detectedName;
     return {
       phase: 'IN_GAME',
@@ -245,7 +247,7 @@ export function buildScanCharNameScript() {
     }
   } catch (e) {}
   try {
-    var el = document.querySelector('#u20name, .u20name, #csel .cs-slot.on .cs-name');
+    var el = document.querySelector('#heroName, #u20name, .u20name, #csel .cs-slot.on .cs-name');
     if (el && el.textContent) {
       return { charName: String(el.textContent).trim() };
     }

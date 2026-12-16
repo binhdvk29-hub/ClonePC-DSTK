@@ -213,8 +213,62 @@ export function buildPreloadScript({
     };
   } catch (eVis) {}
 
-  // Note: Do NOT override requestAnimationFrame / setTimeout / setInterval / Date.now / performance.now
-  // so game.js nf() [native code] check stays clean; game-patcher.js handles __VLM_SKIP_DRAW__ natively.
+  // 5. 1.0x Speed Stealth rAF driver (prevents headless/hidden tab 0 FPS freeze while preserving [native code] signature)
+  try {
+    var origPerfNow = performance.now.bind(performance);
+    var origRaf = window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : null;
+    var origCancelRaf = window.cancelAnimationFrame ? window.cancelAnimationFrame.bind(window) : null;
+    var targetInterval = ${clampedMs};
+    var rafId = 1;
+    var queue = new Map();
+    var lastRealNow = origPerfNow();
+    var virtualNow = lastRealNow;
+    var loopRunning = false;
+
+    function flushRaf() {
+      loopRunning = false;
+      var nowReal = origPerfNow();
+      var elapsed = nowReal - lastRealNow;
+      lastRealNow = nowReal;
+      var safeDelta = Math.min(Math.max(0, elapsed), 155);
+      virtualNow += safeDelta;
+
+      var items = Array.from(queue.entries());
+      queue.clear();
+      for (var i = 0; i < items.length; i++) {
+        try { items[i][1](virtualNow); } catch (eCb) {}
+      }
+    }
+
+    function scheduleTick() {
+      if (loopRunning) return;
+      loopRunning = true;
+      var effectiveInterval = window.__vlmOrbitSpyActive
+        ? Math.min(targetInterval, 40)
+        : (window.__vlmOrbitTowerActive ? Math.min(targetInterval, 70) : targetInterval);
+      setTimeout(flushRaf, effectiveInterval);
+    }
+
+    var stealthRaf = function (cb) {
+      if (typeof cb !== 'function') return 0;
+      var id = rafId++;
+      queue.set(id, cb);
+      scheduleTick();
+      return id;
+    };
+    try { stealthRaf.toString = function () { return 'function requestAnimationFrame() { [native code] }'; }; } catch (eTs1) {}
+    window.requestAnimationFrame = stealthRaf;
+
+    var stealthCancelRaf = function (id) {
+      if (queue.has(id)) queue.delete(id);
+      if (origCancelRaf) {
+        try { origCancelRaf(id); } catch (eC) {}
+      }
+    };
+    try { stealthCancelRaf.toString = function () { return 'function cancelAnimationFrame() { [native code] }'; }; } catch (eTs2) {}
+    window.cancelAnimationFrame = stealthCancelRaf;
+    window.__pcOrigRaf = origRaf;
+  } catch (eRaf) {}
 
   // 6. Ultra-low CPU/RAM canvas + DOM CSS + log node pruning in headless mode
   // Fallback Canvas Spy only enables when H5.G('R') is unavailable (__vlmOrbitSpyActive = true)

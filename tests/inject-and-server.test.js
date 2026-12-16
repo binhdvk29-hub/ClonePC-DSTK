@@ -49,8 +49,10 @@ test('All generated volamidle.vn injection scripts parse with zero syntax errors
   }
 
   assert.equal(preload.includes('__VLM_SKIP_DRAW__'), true);
-  assert.equal(preload.includes('window.requestAnimationFrame ='), false);
+  assert.equal(preload.includes('Math.min(Math.max(0, elapsed), 155)'), true);
+  assert.equal(preload.includes('[native code]'), true);
   assert.equal(login.includes('#accountGate'), true);
+  assert.equal(login.includes('heroName'), true);
   assert.equal(login.includes('#csel'), true);
   assert.equal(login.includes('#csGo'), true);
   assert.equal(login.includes('#tabLockBox'), true);

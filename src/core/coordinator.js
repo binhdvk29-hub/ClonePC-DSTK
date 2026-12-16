@@ -1212,7 +1212,8 @@ export class Coordinator extends EventEmitter {
         username: acc.username,
         password: acc.password,
         charName: acc.charName,
-        preferredServer: acc.autoConfig?.preferredServer || ''
+        preferredServer: acc.autoConfig?.preferredServer || '',
+        characterSlot: Number(acc.autoConfig?.characterSlot || 0)
       }), true, 10000);
       if (!probe || typeof probe !== 'object') return;
       if (rt.status === 'PAUSED_VISIBLE' || rt.status === 'STOPPED') return;

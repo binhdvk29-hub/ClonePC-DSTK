@@ -1,0 +1,843 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { ConfigStore, defaultAutoConfig } from '../src/config/store.js';
+import { Coordinator } from '../src/core/coordinator.js';
+import { createDashboardServer } from '../src/server/dashboard-server.js';
+import { compareVersions, createAppUpdater } from '../src/core/updater.js';
+import { buildHeadlessLaunchArgs, buildVisibleLaunchArgs, findBrowserExecutable, isHeadlessShellPath } from '../src/cdp/browser-pool.js';
+import { getHeadlessShellDir } from '../src/cdp/browser-installer.js';
+import { generateAppIcon } from '../build/generate-icon.mjs';
+import { buildPreloadScript } from '../src/inject/stealth-loop.js';
+import { buildLoginAndProbeScript, buildCleanLogoutScript, buildScanCharNameScript } from '../src/inject/login-step.js';
+import {
+  buildAutoPilotInjectScript,
+  buildPushAutoConfigScript,
+  buildResetDayScript,
+  SCRIPT_VER
+} from '../src/inject/autopilot-core.js';
+import {
+  buildCloneSendMailScript,
+  buildMainClaimMailScript
+} from '../src/inject/transfer-mail-market.js';
+import { patchGameScriptSource } from '../src/inject/game-patcher.js';
+
+test('All generated volamidle.vn injection scripts parse with zero syntax errors and no leftover placeholders', () => {
+  const preload = buildPreloadScript({ tabIndex: 2, accountId: 'acc-1', fpsHeadlessMs: 115, disableCanvasRender: true, sessionSnapshot: { k: 'v' } });
+  const login = buildLoginAndProbeScript({ username: 'u1', password: 'p1', charName: 'TieuLongNu', characterSlot: 1 });
+  const logout = buildCleanLogoutScript({ enableUyThac: false });
+  const scanName = buildScanCharNameScript();
+  const auto = buildAutoPilotInjectScript({
+    tabIndex: 2,
+    autoConfig: { ...defaultAutoConfig('CLONE'), evChristmasTreeHonor: true },
+    touchMs: 0,
+    immediate: true
+  });
+  const push = buildPushAutoConfigScript({ autoConfig: defaultAutoConfig('CLONE'), immediate: true });
+  const reset = buildResetDayScript();
+  const mailSend = buildCloneSendMailScript({ targetMainCharName: 'DaiCa', keepKnb: 100, sendKnbThreshold: 500 });
+  const mailClaim = buildMainClaimMailScript();
+
+  for (const [name, src] of [
+    ['preload', preload], ['login', login], ['logout', logout], ['scanName', scanName],
+    ['auto', auto], ['push', push], ['reset', reset], ['mailSend', mailSend], ['mailClaim', mailClaim]
+  ]) {
+    new vm.Script(src, { filename: name + '.js' });
+  }
+
+  assert.equal(preload.includes('__VLM_SKIP_DRAW__'), true);
+  assert.equal(preload.includes('window.requestAnimationFrame ='), false);
+  assert.equal(login.includes('#accountGate'), true);
+  assert.equal(login.includes('#csel'), true);
+  assert.equal(login.includes('#csGo'), true);
+  assert.equal(login.includes('#tabLockBox'), true);
+  assert.equal(logout.includes('localGameAuth.logout'), true);
+  assert.equal(auto.includes('__TAB__'), false);
+  assert.equal(auto.includes('__CFG__'), false);
+  assert.equal(auto.includes('__VER__'), false);
+  assert.equal(auto.includes(SCRIPT_VER), true);
+  assert.equal(auto.includes('attendance < 11'), true);
+  assert.equal(auto.includes('runs_started < 33'), true);
+  assert.equal(auto.includes('tree-honor'), true);
+  assert.equal(auto.includes('world-boss-native-hud'), true);
+  assert.equal(mailSend.includes('/api/mail/send'), true);
+  assert.equal(mailClaim.includes('/api/mail/'), true);
+
+  const uiJs = fs.readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
+  assert.equal(uiJs.includes('aEvXmasTreeHonor'), true);
+  assert.equal(uiJs.includes('aCharSlot'), true);
+});
+
+test('patchGameScriptSource patches real volamidle.vn game.js cleanly when available', () => {
+  const realGameJs = 'd:/src vlidle/New folder/client/client/game.js';
+  if (!fs.existsSync(realGameJs)) return;
+  const raw = fs.readFileSync(realGameJs, 'utf8');
+  const patched = patchGameScriptSource(raw);
+  assert.equal(patched.includes('window.__VLM_GAME_STATE__'), true);
+  assert.equal(patched.includes('__vlmTowerKiteStep'), true);
+  assert.equal(patched.includes('boss3tier'), true);
+  new vm.Script(patched, { filename: 'game.patched.js' });
+});
+
+
+test('Dashboard HTTP server serves UI, state API, proxy CRUD, account CRUD, and preserves masked passwords', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clone-pc-srv-'));
+  const store = new ConfigStore(dir);
+  store.load();
+  const coordinator = new Coordinator(store);
+  const server = createDashboardServer({ store, coordinator });
+
+  try {
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = server.address().port;
+    const base = `http://127.0.0.1:${port}`;
+
+    // Static assets
+    const htmlRes = await fetch(`${base}/`);
+    assert.equal(htmlRes.status, 200);
+    assert.match(await htmlRes.text(), /Clone PC pages\.dev/);
+
+    const jsRes = await fetch(`${base}/app.js`);
+    assert.equal(jsRes.status, 200);
+
+    // Add proxy
+    const pxRes = await fetch(`${base}/api/proxies`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'px1', name: 'VN Proxy 1', rawProxy: '10.2.3.4:8080:u:p', maxOnline: 8 })
+    });
+    assert.equal(pxRes.status, 200);
+
+    // Bulk import accounts
+    const bulkRes = await fetch(`${base}/api/accounts/bulk`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'main1|secretMain|MAIN|direct|Boss\nclone1|secret1|CLONE|px1' })
+    });
+    assert.equal(bulkRes.status, 200);
+    const bulkJson = await bulkRes.json();
+    assert.equal(bulkJson.addedCount, 2);
+
+    // Check masked password in /api/state and password preservation on edit
+    const stRes = await fetch(`${base}/api/state`);
+    const stJson = await stRes.json();
+    assert.equal(stJson.accounts.length, 2);
+    const cloneDto = stJson.accounts.find((a) => a.username === 'clone1');
+    assert.equal(cloneDto.password, '••••••');
+
+    const editRes = await fetch(`${base}/api/accounts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...cloneDto, charName: 'CloneFarm01', password: '••••••' })
+    });
+    assert.equal(editRes.status, 200);
+    assert.equal(store.getAccount(cloneDto.id).password, 'secret1');
+    assert.equal(store.getAccount(cloneDto.id).charName, 'CloneFarm01');
+
+    // Partial toggle of keepRunningAfterDaily preserves username/password/charName/configs
+    const keepRes = await fetch(`${base}/api/accounts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: cloneDto.id, keepRunningAfterDaily: true })
+    });
+    assert.equal(keepRes.status, 200);
+    assert.equal(store.getAccount(cloneDto.id).keepRunningAfterDaily, true);
+    assert.equal(store.getAccount(cloneDto.id).username, 'clone1');
+    assert.equal(store.getAccount(cloneDto.id).password, 'secret1');
+    assert.equal(store.getAccount(cloneDto.id).charName, 'CloneFarm01');
+
+    // Cross-platform Export & Bulk Update endpoints
+    const expRes = await fetch(`${base}/api/accounts/export`);
+    assert.equal(expRes.status, 200);
+    const expJson = await expRes.json();
+    assert.equal(expJson.ok, true);
+    assert.match(expJson.text, /clone1\|secret1\|CLONE\|px1\|CloneFarm01\|1/);
+
+    const bulkUpdRes = await fetch(`${base}/api/accounts/bulk`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text: 'clone1|secretUpdated|CLONE|px1|CloneFarm02|0',
+        updateExisting: true
+      })
+    });
+    assert.equal(bulkUpdRes.status, 200);
+    const bulkUpdJson = await bulkUpdRes.json();
+    assert.equal(bulkUpdJson.updatedCount, 1);
+    assert.equal(store.getAccount(cloneDto.id).password, 'secretUpdated');
+    assert.equal(store.getAccount(cloneDto.id).keepRunningAfterDaily, false);
+
+    // Account reorder endpoint
+    const reorderRes = await fetch(`${base}/api/accounts/reorder`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accountId: cloneDto.id, direction: 'up' })
+    });
+    assert.equal(reorderRes.status, 200);
+    assert.equal(store.listAccounts()[0].id, cloneDto.id);
+
+    // Health endpoint
+    const healthRes = await fetch(`${base}/api/health`);
+    assert.equal(healthRes.status, 200);
+    const healthJson = await healthRes.json();
+    assert.equal(healthJson.ok, true);
+    assert.equal(healthJson.accounts, 2);
+
+    // Favicon endpoint (200 if generated, 204 if absent)
+    const favRes = await fetch(`${base}/favicon.ico`);
+    assert.ok(favRes.status === 200 || favRes.status === 204);
+
+    // Apply auto to ALL accounts (MAIN + CLONE) with checked event exchange list
+    const allAutoRes = await fetch(`${base}/api/accounts/apply-auto-all`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        autoConfig: {
+          farmMap: 'Vi sơn đảo',
+          stUseMax: 15,
+          doiNguyenLieu: ['Tiểu Hồng Bao', 'Đại Hồng Bao', '__ALL_OTHERS__']
+        }
+      })
+    });
+    assert.equal(allAutoRes.status, 200);
+    const allAutoJson = await allAutoRes.json();
+    assert.equal(allAutoJson.updatedCount, 2);
+    assert.equal(allAutoJson.pushedRunningCount, 0);
+    for (const acc of store.listAccounts()) {
+      assert.equal(acc.autoConfig.farmMap, 'Vi sơn đảo');
+      assert.equal(acc.autoConfig.stUseMax, 15);
+      assert.deepEqual(acc.autoConfig.doiNguyenLieu, ['Hồng Bao', 'Đại Hồng Bao']);
+    }
+
+    // Free RAM endpoint
+    const ramRes = await fetch(`${base}/api/system/free-ram`, { method: 'POST' });
+    assert.equal(ramRes.status, 200);
+    const ramJson = await ramRes.json();
+    assert.equal(ramJson.ok, true);
+    assert.equal(ramJson.tabsCleaned, 0);
+    assert.ok(ramJson.system.totalRamGb > 0);
+    assert.ok(ramJson.system.nodeRssMb > 0);
+
+    // Reset transfer stats endpoint
+    const clAcc = store.listAccounts().find((a) => a.role === 'CLONE');
+    store.recordTransferStats(clAcc.id, { knb: 5000, items: 3 });
+    assert.equal(store.getAccount(clAcc.id).stats.totalKnbSent, 5000);
+    const resetRes = await fetch(`${base}/api/system/reset-transfer-stats`, { method: 'POST' });
+    assert.equal(resetRes.status, 200);
+    const resetJson = await resetRes.json();
+    assert.equal(resetJson.ok, true);
+    assert.equal(store.getAccount(clAcc.id).stats.totalKnbSent, 0);
+    assert.equal(store.getAccount(clAcc.id).stats.totalItemsSent, 0);
+
+    // Updating MAIN charName automatically syncs targetMainCharName to unlinked CLONEs
+    const mainAcc = store.listAccounts().find((a) => a.role === 'MAIN');
+    const upMainRes = await fetch(`${base}/api/accounts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...mainAcc, password: '••••••', charName: 'DaiCa99' })
+    });
+    assert.equal(upMainRes.status, 200);
+    const updatedClone = store.listAccounts().find((a) => a.role === 'CLONE');
+    assert.equal(updatedClone.transferConfig.targetMainCharName, 'DaiCa99');
+  } finally {
+    server.cleanup();
+    server.close();
+    await coordinator.shutdown();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Shutdown endpoint requires matching X-Shutdown-Token and triggers callback', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clone-pc-shut-'));
+  const store = new ConfigStore(dir);
+  store.load();
+  const coordinator = new Coordinator(store);
+  let shutdownCalled = false;
+  const server = createDashboardServer({
+    store,
+    coordinator,
+    shutdownToken: 'tok-secret-123',
+    onShutdown: () => {
+      shutdownCalled = true;
+    }
+  });
+
+  try {
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = server.address().port;
+    const base = `http://127.0.0.1:${port}`;
+
+    const badRes = await fetch(`${base}/api/system/shutdown`, {
+      method: 'POST',
+      headers: { 'X-Shutdown-Token': 'wrong-token' }
+    });
+    assert.equal(badRes.status, 403);
+    assert.equal(shutdownCalled, false);
+
+    const okRes = await fetch(`${base}/api/system/shutdown`, {
+      method: 'POST',
+      headers: { 'X-Shutdown-Token': 'tok-secret-123' }
+    });
+    assert.equal(okRes.status, 200);
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(shutdownCalled, true);
+  } finally {
+    server.cleanup();
+    server.close();
+    await coordinator.shutdown();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('generateAppIcon creates valid multi-resolution ICO with 5 images', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clone-pc-ico-'));
+  const icoPath = path.join(dir, 'test.ico');
+  try {
+    generateAppIcon(icoPath);
+    const buf = fs.readFileSync(icoPath);
+    assert.equal(buf.readUInt16LE(0), 0); // reserved
+    assert.equal(buf.readUInt16LE(2), 1); // type = 1 (ICO)
+    assert.equal(buf.readUInt16LE(4), 5); // 16, 32, 48, 64, 256
+    assert.equal(buf[6], 16);
+    assert.equal(buf[6 + 16], 32);
+    assert.equal(buf[6 + 32], 48);
+    assert.equal(buf[6 + 48], 64);
+    assert.equal(buf[6 + 64], 0); // 256 encoded as 0
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildHeadlessLaunchArgs includes strict low-RAM V8 and Chromium flags', () => {
+  const args = buildHeadlessLaunchArgs({
+    port: 9222,
+    userDataDir: 'C:\\tmp\\pool-1',
+    headless: true,
+    lowRamMode: true,
+    v8MaxHeapMb: 128
+  });
+  assert.ok(args.includes('--window-size=360,640'));
+  assert.ok(args.includes('--headless=new'));
+  assert.ok(args.includes('--js-flags=--max-old-space-size=128 --max-semi-space-size=2 --optimize-for-size'));
+  assert.ok(args.includes('--aggressive-cache-discard'));
+  assert.ok(args.includes('--disable-webgl'));
+
+  const shellArgs = buildHeadlessLaunchArgs({
+    port: 9223,
+    userDataDir: 'C:\\tmp\\pool-2',
+    headless: true,
+    lowRamMode: true,
+    v8MaxHeapMb: 128,
+    isHeadlessShell: true
+  });
+  assert.equal(shellArgs.includes('--headless=new'), false);
+  assert.ok(shellArgs.includes('--js-flags=--max-old-space-size=128 --max-semi-space-size=2 --optimize-for-size'));
+});
+
+test('findBrowserExecutable selects chrome-headless-shell for headless and skips it for visible GUI', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clone-pc-shell-'));
+  try {
+    const shellDir = getHeadlessShellDir(dir);
+    fs.mkdirSync(shellDir, { recursive: true });
+    const fakeShell = path.join(shellDir, 'chrome-headless-shell.exe');
+    fs.writeFileSync(fakeShell, 'stub');
+
+    assert.equal(isHeadlessShellPath(fakeShell), true);
+    const pickedHeadless = findBrowserExecutable('', { dataDir: dir, preferHeadlessShell: true, requireVisibleGui: false });
+    assert.equal(pickedHeadless, fakeShell);
+
+    const pickedGui = findBrowserExecutable(fakeShell, { dataDir: dir, preferHeadlessShell: true, requireVisibleGui: true });
+    assert.notEqual(pickedGui, fakeShell);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('createAppUpdater detects staged update in portable .update folder', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clone-pc-upd-'));
+  try {
+    const portableRoot = path.join(dir, 'ClonePC');
+    const appDir = path.join(portableRoot, 'app');
+    const updAppDir = path.join(portableRoot, '.update', 'app', 'src');
+    fs.mkdirSync(appDir, { recursive: true });
+    fs.mkdirSync(updAppDir, { recursive: true });
+    fs.writeFileSync(path.join(portableRoot, 'ClonePC.exe'), 'old');
+    fs.writeFileSync(path.join(appDir, 'build-meta.json'), JSON.stringify({
+      version: '1.0.0',
+      buildId: '20261210-100000',
+      builtAt: '2026-12-10T10:00:00.000Z'
+    }));
+    fs.writeFileSync(path.join(portableRoot, '.update', 'ClonePC.exe'), 'new');
+    fs.writeFileSync(path.join(updAppDir, 'main.js'), '// main');
+    fs.writeFileSync(path.join(portableRoot, '.update', 'build-meta.json'), JSON.stringify({
+      version: '1.0.0',
+      buildId: '20261210-112000',
+      builtAt: '2026-12-10T11:20:00.000Z'
+    }));
+
+    const updater = createAppUpdater({ projectRoot: appDir, onShutdown: () => {} });
+    const st = updater.getStatus();
+    assert.equal(st.isPortable, true);
+    assert.equal(st.currentBuildId, '20261210-100000');
+    assert.equal(st.hasStagedUpdate, true);
+    assert.equal(st.stagedBuildId, '20261210-112000');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test('Coordinator.startAccount deduplicates concurrent staggered starts and stopAll aborts queued launches', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clone-pc-dedup-'));
+  try {
+    const store = new ConfigStore(dir);
+    store.load();
+    store.updateSettings({ staggerLoginMs: 80 });
+    const c1 = store.upsertAccount({ username: 'c1', password: 'p', role: 'CLONE' });
+    const c2 = store.upsertAccount({ username: 'c2', password: 'p', role: 'CLONE' });
+
+    const coordinator = new Coordinator(store);
+    let createCalls = 0;
+    let shutdownCalls = 0;
+    const closedTargets = [];
+
+    coordinator.pool.createIsolatedPage = async ({ accountId }) => {
+      createCalls++;
+      return {
+        page: {
+          onCdp: () => {},
+          send: async () => ({})
+        },
+        closePage: async () => {
+          closedTargets.push(accountId);
+        }
+      };
+    };
+    coordinator.pool.shutdownAll = async () => {
+      shutdownCalls++;
+    };
+
+    // Call startAccount 5 times concurrently on the same account -> synchronously STARTING on call #1
+    const p1 = coordinator.startAccount(c1.id);
+    assert.equal(coordinator._getRuntime(c1.id).status, 'STARTING');
+    await Promise.all([
+      p1,
+      coordinator.startAccount(c1.id),
+      coordinator.startAccount(c1.id),
+      coordinator.startAccount(c1.id),
+      coordinator.startAccount(c1.id)
+    ]);
+    assert.equal(createCalls, 1);
+
+    // Queue c2 (staggered), then call stopAll() immediately before stagger finishes -> c2 must NOT open a tab!
+    const beforeCalls = createCalls;
+    const p2 = coordinator.startAccount(c2.id);
+    await coordinator.stopAll();
+    await p2.catch(() => {});
+    assert.equal(createCalls, beforeCalls);
+    assert.ok(shutdownCalls >= 1);
+    assert.ok(closedTargets.includes(c1.id));
+
+    await coordinator.shutdown();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test('createAppUpdater detects newer GitHub Release and ignores identical releaseTag', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clone-pc-gh-rel-'));
+  try {
+    const portableRoot = path.join(dir, 'ClonePC');
+    const appDir = path.join(portableRoot, 'app');
+    fs.mkdirSync(appDir, { recursive: true });
+    fs.writeFileSync(path.join(portableRoot, 'ClonePC.exe'), 'exe');
+    fs.writeFileSync(path.join(appDir, 'build-meta.json'), JSON.stringify({
+      version: '1.0.0',
+      buildId: '20261210-100000',
+      builtAt: '2026-12-10T10:00:00.000Z',
+      releaseTag: 'v1.0.0',
+      commitSha: 'aaaa1111',
+      githubRepo: 'owner/repo',
+      githubBranch: 'main'
+    }));
+
+    const mockFetchNewer = async (url) => {
+      if (url.includes('/releases/latest')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            tag_name: 'v1.1.0',
+            name: 'Clone PC v1.1.0',
+            published_at: '2026-12-10T12:00:00.000Z',
+            assets: [
+              { name: 'ClonePC-Update.zip', browser_download_url: 'https://example.test/ClonePC-Update.zip' }
+            ]
+          })
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+
+    const updater = createAppUpdater({ projectRoot: appDir, onShutdown: () => {}, fetchImpl: mockFetchNewer });
+    const st = await updater.getStatusAsync({ forceRemote: true });
+    assert.equal(st.hasGithubUpdate, true);
+    assert.equal(st.githubSource, 'release');
+    assert.equal(st.githubTargetId, 'v1.1.0');
+
+    // Identical releaseTag + matching commitSha -> no update
+    const mockFetchSame = async (url) => {
+      if (url.includes('/releases/latest')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            tag_name: 'v1.0.0',
+            published_at: '2026-12-10T10:00:00.000Z',
+            assets: [
+              { name: 'ClonePC-Update.zip', browser_download_url: 'https://example.test/ClonePC-Update.zip' }
+            ]
+          })
+        };
+      }
+      if (url.includes('/commits/main')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            sha: 'aaaa1111',
+            commit: { message: 'initial', committer: { date: '2026-12-10T10:00:00.000Z' } }
+          })
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+    const updaterSame = createAppUpdater({ projectRoot: appDir, onShutdown: () => {}, fetchImpl: mockFetchSame });
+    const stSame = await updaterSame.getStatusAsync({ forceRemote: true });
+    assert.equal(stSame.hasGithubUpdate, false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('createAppUpdater falls back to GitHub branch commit zipball when no release exists', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clone-pc-gh-br-'));
+  try {
+    const portableRoot = path.join(dir, 'ClonePC');
+    const appDir = path.join(portableRoot, 'app');
+    fs.mkdirSync(appDir, { recursive: true });
+    fs.writeFileSync(path.join(portableRoot, 'ClonePC.exe'), 'exe');
+    fs.writeFileSync(path.join(appDir, 'build-meta.json'), JSON.stringify({
+      version: '1.0.0',
+      buildId: '20261210-100000',
+      builtAt: '2026-12-10T10:00:00.000Z',
+      commitSha: 'oldsha000',
+      githubRepo: 'owner/repo',
+      githubBranch: 'main'
+    }));
+
+    const mockFetchBranch = async (url) => {
+      if (url.includes('/releases/latest')) {
+        return { ok: false, status: 404, json: async () => ({}) };
+      }
+      if (url.includes('/commits/main')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            sha: 'abcdef1234567890',
+            commit: { message: 'fix: update autopilot', committer: { date: '2026-12-10T10:05:00.000Z' } }
+          })
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+
+    const updater = createAppUpdater({ projectRoot: appDir, onShutdown: () => {}, fetchImpl: mockFetchBranch });
+    const st = await updater.getStatusAsync({ forceRemote: true });
+    assert.equal(st.hasGithubUpdate, true);
+    assert.equal(st.githubSource, 'branch');
+    assert.equal(st.githubTargetId, 'gh-abcdef1');
+    assert.equal(st.githubNotes, 'fix: update autopilot');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test('compareVersions and createAppUpdater prevent false alerts and downgrades when release exists', async () => {
+  assert.equal(compareVersions('v1.2.2', '1.2.2'), 0);
+  assert.equal(compareVersions('v1.2.1', '1.2.2'), -1);
+  assert.equal(compareVersions('v1.2.3', '1.2.2'), 1);
+  assert.equal(compareVersions('v1.10.0', '1.2.2'), 1);
+  assert.equal(compareVersions('v20261211-234944', '1.2.2'), null);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clone-pc-semver-upd-'));
+  try {
+    const portableRoot = path.join(dir, 'ClonePC');
+    const appDir = path.join(portableRoot, 'app');
+    fs.mkdirSync(appDir, { recursive: true });
+    fs.writeFileSync(path.join(portableRoot, 'ClonePC.exe'), 'exe');
+    fs.writeFileSync(path.join(appDir, 'build-meta.json'), JSON.stringify({
+      version: '1.2.2',
+      buildId: '20261212-135000',
+      builtAt: '2026-12-12T06:50:00.000Z',
+      releaseTag: 'v1.2.2',
+      commitSha: 'localsha1',
+      githubRepo: 'owner/repo',
+      githubBranch: 'main'
+    }));
+
+    // 1. Same releaseTag v1.2.2 must NOT fall through to /commits/main even if commitSha differs!
+    let hitCommits = false;
+    const mockSameRelease = async (url) => {
+      if (url.includes('/releases/latest')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            tag_name: 'v1.2.2',
+            published_at: '2026-12-12T07:05:00.000Z',
+            assets: [{ name: 'ClonePC-Update.zip', browser_download_url: 'https://example.test/u.zip' }]
+          })
+        };
+      }
+      if (url.includes('/commits/')) {
+        hitCommits = true;
+        return { ok: true, status: 200, json: async () => ({ sha: 'othersha9', commit: { message: 'later commit' } }) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+    const u1 = createAppUpdater({ projectRoot: appDir, onShutdown: () => {}, fetchImpl: mockSameRelease });
+    const st1 = await u1.getStatusAsync({ forceRemote: true });
+    assert.equal(st1.hasGithubUpdate, false);
+    assert.equal(hitCommits, false, 'updater must NOT fall through to branch commits when valid release exists');
+
+    // 2. Older remote release (v1.2.1 < v1.2.2) must NOT trigger downgrade alert
+    const mockOlderRelease = async (url) => {
+      if (url.includes('/releases/latest')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            tag_name: 'v1.2.1',
+            published_at: '2026-12-12T07:10:00.000Z',
+            assets: [{ name: 'ClonePC-Update.zip', browser_download_url: 'https://example.test/u.zip' }]
+          })
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+    const u2 = createAppUpdater({ projectRoot: appDir, onShutdown: () => {}, fetchImpl: mockOlderRelease });
+    const st2 = await u2.getStatusAsync({ forceRemote: true });
+    assert.equal(st2.hasGithubUpdate, false);
+
+    // 3. Legacy timestamp tag on local (e.g. v20261211-234944) vs SemVer v1.2.2 -> if publishedAt is only 35s after builtAt, ignore false alert; if publishedAt is newer by >2m, allow upgrading to v1.2.2!
+    const updDir = path.join(portableRoot, '.update');
+    fs.mkdirSync(path.join(updDir, 'app', 'src'), { recursive: true });
+    fs.writeFileSync(path.join(updDir, 'ClonePC.exe'), 'exe');
+    fs.writeFileSync(path.join(updDir, 'app', 'src', 'main.js'), '// stub');
+    fs.writeFileSync(path.join(updDir, 'build-meta.json'), JSON.stringify({
+      version: '1.2.2',
+      buildId: '20261212-135000',
+      releaseTag: 'v1.2.2',
+      commitSha: 'localsha1'
+    }));
+    // Staged update with identical releaseTag/buildId must NOT set hasStagedUpdate=true
+    assert.equal(u1.getStatus().hasStagedUpdate, false);
+
+    // 4. Newer remote release (v1.2.3 > v1.2.2) MUST detect update
+    const mockNewer = async (url) => {
+      if (url.includes('/releases/latest')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            tag_name: 'v1.2.3',
+            published_at: '2026-12-12T07:15:00.000Z',
+            assets: [{ name: 'ClonePC-Update.zip', browser_download_url: 'https://example.test/u123.zip' }]
+          })
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+    const u3 = createAppUpdater({ projectRoot: appDir, onShutdown: () => {}, fetchImpl: mockNewer });
+    const st3 = await u3.getStatusAsync({ forceRemote: true });
+    assert.equal(st3.hasGithubUpdate, true);
+    assert.equal(st3.githubTargetId, 'v1.2.3');
+
+    // 5. HTTP 403 rate-limit on api.github.com must fall back to github.com web redirect + expanded_assets
+    const mockRateLimited403 = async (url) => {
+      if (url.startsWith('https://api.github.com/')) {
+        return { ok: false, status: 403, json: async () => ({ message: 'API rate limit exceeded' }) };
+      }
+      if (url === 'https://github.com/owner/repo/releases/latest') {
+        return {
+          ok: false,
+          status: 302,
+          headers: new Map([['location', 'https://github.com/owner/repo/releases/tag/v1.2.19']])
+        };
+      }
+      if (url.includes('/releases/expanded_assets/v1.2.19')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => '<a href="/owner/repo/releases/download/v1.2.19/ClonePC-Update.zip">ClonePC-Update.zip</a>'
+        };
+      }
+      return { ok: false, status: 404, text: async () => '' };
+    };
+    const u403 = createAppUpdater({ projectRoot: appDir, onShutdown: () => {}, fetchImpl: mockRateLimited403 });
+    const gh403 = await u403.checkGithubUpdate({ force: true });
+    assert.equal(gh403.hasGithubUpdate, true);
+    assert.equal(gh403.githubSource, 'release');
+    assert.equal(gh403.githubTargetId, 'v1.2.19');
+    assert.equal(gh403.githubAssetName, 'ClonePC-Update.zip');
+    assert.equal(
+      gh403.githubDownloadUrl,
+      'https://github.com/owner/repo/releases/download/v1.2.19/ClonePC-Update.zip'
+    );
+    assert.equal(gh403.githubError, '');
+    const st403 = await u403.getStatusAsync({ forceRemote: false });
+    assert.equal(st403.hasGithubUpdate, true);
+    assert.equal(st403.githubTargetId, 'v1.2.19');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test('buildVisibleLaunchArgs launches standalone app window directly at gameUrl and disables browser CPU bloat', () => {
+  const directArgs = buildVisibleLaunchArgs({
+    port: 9333,
+    userDataDir: 'C:\\tmp\\inspect-1',
+    gameUrl: 'https://volamidle.pages.dev',
+    proxyGroup: { proxyUrl: 'socks5://127.0.0.1:41000' },
+    needsAuth: false
+  });
+  assert.ok(directArgs.includes('--app=https://volamidle.pages.dev'));
+  assert.equal(directArgs.includes('--app=about:blank'), false);
+  assert.ok(directArgs.includes('--disable-background-networking'));
+  assert.ok(directArgs.includes('--renderer-process-limit=1'));
+
+  const authArgs = buildVisibleLaunchArgs({
+    port: 9334,
+    userDataDir: 'C:\\tmp\\inspect-2',
+    gameUrl: 'https://volamidle.pages.dev',
+    proxyGroup: { proxyUrl: 'http://1.2.3.4:8080', username: 'u', password: 'p' },
+    needsAuth: true
+  });
+  assert.ok(authArgs.includes('--app=about:blank'));
+});
+
+
+test('UI statusMeta assigns distinct colors for RUNNING, TRANSFERRING, PAUSED_VISIBLE, manualPaused, LOGGING_IN and ERROR', () => {
+  const html = fs.readFileSync(path.join(process.cwd(), 'src/ui/index.html'), 'utf8');
+  const appJs = fs.readFileSync(path.join(process.cwd(), 'src/ui/app.js'), 'utf8');
+  assert.ok(html.includes('.st-b') && html.includes('.dot.b'));
+  assert.ok(html.includes('.st-p') && html.includes('.dot.p'));
+  const match = appJs.match(/function statusMeta\(st,\s*rt\s*=\s*null\)\s*\{[\s\S]*?\n\}/);
+  assert.ok(match, 'statusMeta function must exist');
+  const statusMeta = new Function(`${match[0]}; return statusMeta;`)();
+  assert.equal(statusMeta('RUNNING').cls, 'st-g');
+  assert.equal(statusMeta('TRANSFERRING').cls, 'st-b');
+  assert.equal(statusMeta('PAUSED_VISIBLE').cls, 'st-p');
+  assert.equal(statusMeta('LOGGING_IN').cls, 'st-r');
+  assert.equal(statusMeta('STARTING').cls, 'st-r');
+  assert.equal(statusMeta('ERROR').cls, 'st-r');
+  assert.equal(statusMeta('STOPPED', { error: 'login fail' }).cls, 'st-r');
+  assert.equal(statusMeta('STOPPED', { manualPaused: true }).cls, 'st-y');
+  assert.equal(statusMeta('STOPPED', {}).cls, '');
+});
+
+
+test('UI renderTableAndSummary and renderSummaryTab render accounts without ReferenceError', () => {
+  const appJs = fs.readFileSync(path.join(process.cwd(), 'src/ui/app.js'), 'utf8');
+  const mkEl = () => ({
+    innerHTML: '',
+    textContent: '',
+    value: '',
+    checked: false,
+    disabled: false,
+    style: {},
+    dataset: {},
+    children: [],
+    classList: { toggle() {}, add() {}, remove() {}, contains() { return false; } },
+    addEventListener() {},
+    getBoundingClientRect: () => ({ height: 800, width: 1200, top: 0, left: 0 }),
+    querySelectorAll() { return []; },
+    querySelector() { return null; },
+    closest() { return null; },
+    contains() { return false; }
+  });
+  const els = new Map();
+  const getEl = (id) => {
+    if (!els.has(id)) els.set(id, mkEl());
+    return els.get(id);
+  };
+  const sandbox = {
+    console,
+    Date,
+    Math,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    Map,
+    Set,
+    JSON,
+    Promise,
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    localStorage: { getItem: () => null, setItem() {} },
+    fetch: () => new Promise(() => {}),
+    EventSource: function EventSource() { this.addEventListener = () => {}; },
+    document: {
+      documentElement: { style: { setProperty() {} } },
+      body: mkEl(),
+      activeElement: null,
+      getElementById: getEl,
+      querySelectorAll: () => [],
+      querySelector: () => null,
+      addEventListener() {}
+    },
+    window: { addEventListener() {}, innerHeight: 800, innerWidth: 1200 }
+  };
+  const ctx = vm.createContext(sandbox);
+  vm.runInContext(appJs, ctx);
+  vm.runInContext(`
+    state = {
+      accounts: [{
+        id: 'a1',
+        username: 'clone01',
+        charName: 'TieuLongNu',
+        role: 'CLONE',
+        enabled: true,
+        proxyGroupId: 'direct',
+        autoConfig: {},
+        transferConfig: { targetMainCharName: 'Main01' },
+        stats: { dailyDate: '2026-12-16', knbSentToday: 500, itemsSentToday: 2, totalKnbSent: 1500, totalItemsSent: 5, totalTransfers: 2 },
+        dailyProgress: { farmDoneDate: '2026-12-16', towerFloorToday: 120 },
+        runtime: { status: 'RUNNING', knb: 100, gold: 50, heapMb: 80, telemetry: {} }
+      }],
+      proxyGroups: [{ id: 'direct', name: 'IP Goc', maxOnline: 8 }],
+      settings: { maxPerIp: 8 },
+      queueSummary: { vnDate: '2026-12-16', runningCount: 1, waitingCount: 0, doneTodayCount: 1, bossMissed: [] },
+      rareLootHistory: [{ at: Date.now(), charName: 'TieuLongNu', kind: 'Đồ Phổ', itemName: 'Đồ Phổ Cấp 1', source: 'Boss HK giờ' }]
+    };
+    renderTableAndSummary();
+    renderSummaryTab(document.getElementById('tabBody'));
+  `, ctx);
+  const tbodyHtml = els.get('accountsTbody').innerHTML;
+  assert.ok(tbodyHtml.includes('TieuLongNu'), 'rendered row should include character name');
+  assert.ok(tbodyHtml.includes('500'), 'rendered row should include knbSentToday');
+
+  const html = fs.readFileSync(path.join(process.cwd(), 'src/ui/index.html'), 'utf8');
+  assert.ok(html.includes('window.__vlmUiReady') && html.includes('vlm_boot_reload_cnt') && html.includes('location.reload()'), 'index.html boot watchdog must auto-reload');
+  assert.ok(appJs.includes('bootInitialState') && appJs.includes('window.__vlmUiReady = true') && appJs.includes('sseDisconnectedSince'), 'app.js must retry boot and auto-reload on prolonged SSE disconnect');
+});

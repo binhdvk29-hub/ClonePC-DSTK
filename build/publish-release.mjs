@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
-const DIST_APP_DIR = path.join(ROOT, 'dist', 'ClonePC');
+const DIST_APP_DIR = path.join(ROOT, 'dist', 'DSTKClone');
 const STAGE_UPD_DIR = path.join(ROOT, 'dist', '_upd_stage');
 const OUT_UPDATE_ZIP = path.join(ROOT, 'dist', 'ClonePC-Update.zip');
 const OUT_STANDALONE_ZIP = path.join(ROOT, 'dist', 'DSTKClone-Standalone.zip');

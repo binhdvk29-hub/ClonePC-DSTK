@@ -139,6 +139,7 @@ export class Coordinator extends EventEmitter {
         manualPaused: false,
         lastGcAt: Date.now(),
         loadingSince: null,
+        lastLoadingAction: '',
         lastStuckReloadAt: 0,
         overHeapStrikes: 0,
         autoInstalled: false,
@@ -656,6 +657,7 @@ export class Coordinator extends EventEmitter {
     rt.heapMb = 0;
     rt.retryingSince = null;
     rt.loadingSince = null;
+    rt.lastLoadingAction = '';
     rt.evalFailStreak = 0;
     rt.ipFullStreak = 0;
     rt.kickRecoverStreak = 0;
@@ -1350,19 +1352,24 @@ export class Coordinator extends EventEmitter {
           }
         } else if (probe.phase === 'LOADING') {
           rt.retryingSince = null;
-          if (!rt.loadingSince) rt.loadingSince = Date.now();
+          const loadAct = String(probe.action || '');
+          if (!rt.loadingSince || (loadAct && loadAct !== rt.lastLoadingAction)) {
+            rt.loadingSince = Date.now();
+            if (loadAct) rt.lastLoadingAction = loadAct;
+          }
           if (
-            Date.now() - rt.loadingSince >= 30_000 &&
-            Date.now() - (rt.lastStuckReloadAt || 0) >= 30_000
+            Date.now() - rt.loadingSince >= 75_000 &&
+            Date.now() - (rt.lastStuckReloadAt || 0) >= 60_000
           ) {
             rt.lastStuckReloadAt = Date.now();
             rt.loadingSince = Date.now();
             rt.autoInstalled = false;
             await rt.page.send('Page.reload', { ignoreCache: false }).catch(() => {});
-            this._log(accountId, `🔄 [${acc.username}] Tab kẹt màn hình LOADING > 30s -> tự tải lại để khôi phục`, 'warn');
+            this._log(accountId, `🔄 [${acc.username}] Tab kẹt màn hình LOADING > 75s -> tự tải lại để khôi phục`, 'warn');
           }
         } else if (probe.phase === 'RETRYING') {
           rt.loadingSince = null;
+          rt.lastLoadingAction = '';
           if (!rt.retryingSince) rt.retryingSince = Date.now();
           if (
             Date.now() - rt.retryingSince >= 20_000 &&
@@ -1376,6 +1383,7 @@ export class Coordinator extends EventEmitter {
           }
         } else {
           rt.loadingSince = null;
+          rt.lastLoadingAction = '';
           rt.retryingSince = null;
         }
       }

@@ -525,7 +525,7 @@ namespace ClonePCLauncher
                 return false;
             }
 
-            bool ready = WaitForBackendReady(_activePort, proc, 15000);
+            bool ready = WaitForBackendReady(_activePort, proc, 35000);
             if (!ready)
             {
                 if (proc.HasExited)
@@ -832,7 +832,7 @@ namespace ClonePCLauncher
                         sizeFlag = string.Format(" --window-size={0},{1}", initW, initH);
                     }
                     string args = string.Format(
-                        "--app={0} --user-data-dir=\"{1}\"{2} --disable-extensions --disable-sync --disable-background-networking --disk-cache-size=10485760 --disable-features=Translate,OptimizationHints,MediaRouter",
+                        "--app={0} --user-data-dir=\"{1}\"{2} --no-proxy-server --disable-extensions --disable-sync --disable-background-networking --disable-component-update --edge-skip-compat-layer-relaunch --no-service-autorun --simulate-outdated-no-au=\"Tue, 31 Dec 2099 23:59:59 GMT\" --disk-cache-size=10485760 --disable-features=Translate,OptimizationHints,MediaRouter",
                         url,
                         uiProfile,
                         sizeFlag

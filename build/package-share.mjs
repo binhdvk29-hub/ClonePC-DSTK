@@ -82,16 +82,19 @@ function main() {
       console.log('[2b/4] Dang dong goi loi trinh duyet sieu nhe data/runtime/chrome-headless-shell/...');
       const shellDst = path.join(STAGE_DIR, 'data', 'runtime', 'chrome-headless-shell');
       fs.mkdirSync(path.dirname(shellDst), { recursive: true });
-      fs.cpSync(shellSrc, shellDst, { recursive: true });
+      fs.cpSync(shellSrc, shellDst, {
+        recursive: true,
+        filter: (src) => path.basename(src).toLowerCase() !== 'debug.log'
+      });
       hasShell = true;
     }
 
     // Write Vietnamese quick-start guide with UTF-8 BOM
     const guideText = [
-      'CLONE PC PAGES.DEV - HUONG DAN CHAY NHANH (KHONG CAN CAI DAT)',
-      '==============================================================',
+      'DSTK CLONE (VOLAMIDLE.VN) - HUONG DAN CHAY NHANH (KHONG CAN CAI DAT)',
+      '======================================================================',
       '',
-      '1. Giai nen NGUYEN THU MUC "ClonePC" ra o dia (VD: D:\\ClonePC).',
+      '1. Giai nen NGUYEN THU MUC "DSTKClone" ra o dia (VD: D:\\DSTKClone).',
       '   (Luu y: Khong chay truc tiep ben trong file .zip)',
       '2. Mo file DSTKClone.exe de khoi dong app (co the chay Tao-Shortcut-Desktop.bat',
       '   de tao bieu tuong ngoai Desktop).',

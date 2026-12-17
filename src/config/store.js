@@ -274,7 +274,7 @@ export function defaultSettings() {
     gameUrl: DEFAULT_GAME_URL,
     browserPath: '',
     headless: true,
-    preferHeadlessShell: true,
+    preferHeadlessShell: false,
     blockHeavyAssets: true,
     disableCanvasRender: true,
     lowRamMode: true,
@@ -692,7 +692,7 @@ export class ConfigStore {
     next.softReloadMinutes = Math.max(30, Math.min(1440, Number(next.softReloadMinutes) || 120));
     next.shiftDurationMinutes = Math.max(10, Math.min(720, Number(next.shiftDurationMinutes) || 90));
     next.lowRamMode = next.lowRamMode !== false;
-    next.preferHeadlessShell = next.preferHeadlessShell !== false;
+    next.preferHeadlessShell = next.preferHeadlessShell === true;
     next.v8MaxHeapMb = Math.max(64, Math.min(512, Number(next.v8MaxHeapMb) || 128));
     next.tabHeapLimitMb = Math.max(80, Math.min(1024, Number(next.tabHeapLimitMb) || 140));
     next.tabPrivateLimitMb = Math.max(180, Math.min(2048, Number(next.tabPrivateLimitMb) || 350));

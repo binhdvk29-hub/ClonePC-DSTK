@@ -137,10 +137,10 @@ const CANDIDATE_BROWSERS = [
 ];
 
 const CANDIDATE_VISIBLE_BROWSERS = [
-  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
   'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
   'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
   'C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe'
 ];
 
@@ -185,6 +185,9 @@ export function buildVisibleLaunchArgs({
     '--disable-background-mode',
     '--disable-background-networking',
     '--disable-component-update',
+    '--edge-skip-compat-layer-relaunch',
+    '--no-service-autorun',
+    '--simulate-outdated-no-au=Tue, 31 Dec 2099 23:59:59 GMT',
     '--disable-default-apps',
     '--disable-domain-reliability',
     '--disable-client-side-phishing-detection',
@@ -262,6 +265,10 @@ export function buildHeadlessLaunchArgs({
     '--disable-sync',
     '--disable-translate',
     '--disable-background-networking',
+    '--disable-component-update',
+    '--edge-skip-compat-layer-relaunch',
+    '--no-service-autorun',
+    '--simulate-outdated-no-au=Tue, 31 Dec 2099 23:59:59 GMT',
     '--disable-default-apps',
     '--disable-popup-blocking',
     '--disable-renderer-backgrounding',
@@ -298,8 +305,7 @@ export function buildHeadlessLaunchArgs({
       '--disk-cache-size=1048576',
       '--media-cache-size=1',
       '--disable-site-isolation-trials',
-      '--disable-features=BackForwardCache,Translate,OptimizationHints,MediaRouter,CalculateNativeWinOcclusion,SitePerProcess,IsolateOrigins,ProcessPerSiteUpToMainFrameThreshold,AudioServiceOutOfProcess,SpareRendererForSitePerProcess',
-      '--disable-component-update',
+      '--disable-features=BackForwardCache,Translate,OptimizationHints,MediaRouter,CalculateNativeWinOcclusion,SitePerProcess,IsolateOrigins,ProcessPerSiteUpToMainFrameThreshold,AudioServiceOutOfProcess,SpareRendererForSitePerProcess,msEdgeFirstRunExperience,msEdgeSidebarV2,EdgeDiscoverFeed,EdgeShoppingAssist,EdgeFollow,EdgeCollections,EdgeWorkspaces,msEdgeMiniMenu',
       '--disable-client-side-phishing-detection',
       '--disable-domain-reliability',
       '--no-pings',
@@ -633,7 +639,7 @@ export class BrowserPoolManager {
       const settings = this.getSettings();
       const exePath = findBrowserExecutable(settings.browserPath, {
         dataDir: this.dataDir,
-        preferHeadlessShell: settings.preferHeadlessShell !== false,
+        preferHeadlessShell: settings.preferHeadlessShell === true,
         requireVisibleGui: false
       });
       if (!exePath) {

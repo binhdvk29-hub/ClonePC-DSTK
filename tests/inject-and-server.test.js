@@ -8,7 +8,7 @@ import { ConfigStore, defaultAutoConfig } from '../src/config/store.js';
 import { Coordinator } from '../src/core/coordinator.js';
 import { createDashboardServer } from '../src/server/dashboard-server.js';
 import { compareVersions, createAppUpdater } from '../src/core/updater.js';
-import { buildHeadlessLaunchArgs, buildVisibleLaunchArgs, findBrowserExecutable, isHeadlessShellPath } from '../src/cdp/browser-pool.js';
+import { buildHeadlessLaunchArgs, buildVisibleLaunchArgs, findBrowserExecutable, isHeadlessShellPath, writeNoTranslatePreferences } from '../src/cdp/browser-pool.js';
 import { getHeadlessShellDir } from '../src/cdp/browser-installer.js';
 import { generateAppIcon } from '../build/generate-icon.mjs';
 import { buildPreloadScript } from '../src/inject/stealth-loop.js';
@@ -732,6 +732,8 @@ test('buildVisibleLaunchArgs launches standalone app window directly at gameUrl 
   assert.ok(directArgs.includes('--disable-background-networking'));
   assert.ok(directArgs.includes('--renderer-process-limit=1'));
   assert.ok(directArgs.includes('--force-webrtc-ip-handling-policy=disable_non_proxied_udp'));
+  assert.ok(directArgs.includes('--disable-translate'));
+  assert.ok(directArgs.includes('--lang=vi'));
 
   const authArgs = buildVisibleLaunchArgs({
     port: 9334,
@@ -753,8 +755,19 @@ test('buildPreloadScript derives per-account jxDev, masks Function.prototype.toS
   assert.notEqual(m1[1], 'pc-shared-seed-1234');
   assert.ok(s1.includes('nativeToStringMap'));
   assert.ok(s1.includes('isStaleSaveKey'));
+  assert.ok(s1.includes('vltk_reward_pending:'));
   assert.ok(s1.includes('RTCPeerConnection'));
   assert.ok(s1.includes('iceTransportPolicy'));
+  assert.ok(s1.includes('__PC_FORCE_SKIP_DRAW__'));
+
+  const prefDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clone-pc-pref-'));
+  try {
+    writeNoTranslatePreferences(prefDir);
+    const prefs = JSON.parse(fs.readFileSync(path.join(prefDir, 'Default', 'Preferences'), 'utf8'));
+    assert.equal(prefs.translate.enabled, false);
+  } finally {
+    fs.rmSync(prefDir, { recursive: true, force: true });
+  }
 });
 
 

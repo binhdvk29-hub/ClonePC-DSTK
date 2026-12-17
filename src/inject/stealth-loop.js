@@ -40,7 +40,7 @@ export function buildPreloadScript({
 
   // 1. Restore saved localStorage & sessionStorage auth tokens before game scripts read them
   function isStaleSaveKey(k) {
-    return /^jxidle(?:$|_[23](?:_bak)?$|_bak$|_slot$|_stash)/.test(String(k || ''));
+    return /^jxidle(?:$|_[23](?:_bak)?$|_bak$|_slot$|_stash)|^vltk_reward_pending:|^volam-active-session:/.test(String(k || ''));
   }
   try {
     var initSnap = ${snapJson};
@@ -212,6 +212,7 @@ export function buildPreloadScript({
   } catch (eMsg) {}
 
   // 4. Keep page logically visible in headless browser & configure skip-draw flag
+  window.__PC_FORCE_SKIP_DRAW__ = ${disableCanvasRender ? 'true' : 'false'};
   window.__VLM_SKIP_DRAW__ = ${disableCanvasRender ? 'true' : 'false'};
   try {
     Object.defineProperty(document, 'hidden', { configurable: true, get: function () { return false; } });

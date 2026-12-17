@@ -7,29 +7,113 @@ import { buildLoginAndProbeScript } from '../inject/login-step.js';
 import { findInstalledHeadlessShell } from './browser-installer.js';
 import { patchGameScriptSource } from '../inject/game-patcher.js';
 
-async function handleGameJsResponsePaused(sendFn, ev) {
+const STATIC_JS_CACHE_TTL_MS = 30 * 60 * 1000;
+const STATIC_JS_CACHE_MAX = 16;
+const STATIC_JS_REGEX = /\/(?:app\/game|data|setvi|jxlook|client\/loading|vendor\/lz-string)\.js(\?|$)/i;
+const STATIC_JS_FETCH_PATTERNS = [
+  { urlPattern: '*game.js*', requestStage: 'Request' },
+  { urlPattern: '*game.js*', requestStage: 'Response' },
+  { urlPattern: '*data.js*', requestStage: 'Request' },
+  { urlPattern: '*data.js*', requestStage: 'Response' },
+  { urlPattern: '*setvi.js*', requestStage: 'Request' },
+  { urlPattern: '*setvi.js*', requestStage: 'Response' },
+  { urlPattern: '*jxlook.js*', requestStage: 'Request' },
+  { urlPattern: '*jxlook.js*', requestStage: 'Response' },
+  { urlPattern: '*loading.js*', requestStage: 'Request' },
+  { urlPattern: '*loading.js*', requestStage: 'Response' },
+  { urlPattern: '*lz-string.js*', requestStage: 'Request' },
+  { urlPattern: '*lz-string.js*', requestStage: 'Response' }
+];
+const staticJsCache = new Map();
+
+function getCachedStaticJs(url) {
+  const hit = staticJsCache.get(url);
+  if (!hit) return null;
+  if (Date.now() - hit.at > STATIC_JS_CACHE_TTL_MS) {
+    staticJsCache.delete(url);
+    return null;
+  }
+  return hit;
+}
+
+function setCachedStaticJs(url, entry) {
+  if (!url || !entry?.bodyB64) return;
+  if (staticJsCache.size >= STATIC_JS_CACHE_MAX) {
+    const oldest = staticJsCache.keys().next().value;
+    if (oldest) staticJsCache.delete(oldest);
+  }
+  staticJsCache.set(url, { ...entry, at: Date.now() });
+}
+
+export function writeNoTranslatePreferences(userDataDir) {
+  if (!userDataDir) return;
+  try {
+    const defDir = path.join(userDataDir, 'Default');
+    const prefPath = path.join(defDir, 'Preferences');
+    fs.mkdirSync(defDir, { recursive: true });
+    if (!fs.existsSync(prefPath)) {
+      fs.writeFileSync(
+        prefPath,
+        JSON.stringify({
+          translate: { enabled: false },
+          intl: { accept_languages: 'vi,vi-VN,en-US,en' }
+        }),
+        'utf8'
+      );
+    }
+  } catch {}
+}
+
+async function handleStaticJsFetchPaused(sendFn, ev) {
   const url = String(ev?.request?.url || '');
-  if (ev?.responseStatusCode === undefined && !ev?.responseErrorReason) return false;
-  if (!/game\.js(\?|$)/i.test(url)) {
+  const isResponseStage = ev?.responseStatusCode !== undefined || Boolean(ev?.responseErrorReason);
+
+  if (!isResponseStage) {
+    if (!STATIC_JS_REGEX.test(url)) return false;
+    const hit = getCachedStaticJs(url);
+    if (hit) {
+      await sendFn('Fetch.fulfillRequest', {
+        requestId: ev.requestId,
+        responseCode: hit.status,
+        responseHeaders: hit.headers,
+        body: hit.bodyB64
+      });
+      return true;
+    }
+    return false;
+  }
+
+  if (!STATIC_JS_REGEX.test(url)) {
     await sendFn('Fetch.continueResponse', { requestId: ev.requestId }).catch(() => {});
     return true;
   }
+
+  const isGameJs = /\/app\/game\.js(\?|$)/i.test(url);
+  const status = Number(ev.responseStatusCode) || 200;
   try {
+    if (status >= 400 || ev.responseErrorReason) {
+      await sendFn('Fetch.continueResponse', { requestId: ev.requestId }).catch(() => {});
+      return true;
+    }
     const res = await sendFn('Fetch.getResponseBody', { requestId: ev.requestId });
     const raw = res?.base64Encoded
       ? Buffer.from(res.body || '', 'base64').toString('utf8')
       : String(res?.body || '');
-    const patched = patchGameScriptSource(raw);
+    const outText = isGameJs ? patchGameScriptSource(raw) : raw;
     const headers = Array.isArray(ev.responseHeaders)
       ? ev.responseHeaders.filter(
           (h) => h && !/^(content-length|content-encoding|transfer-encoding)$/i.test(String(h.name || ''))
         )
       : [{ name: 'Content-Type', value: 'application/javascript; charset=utf-8' }];
+    const bodyB64 = Buffer.from(outText, 'utf8').toString('base64');
+    if (status === 200 && outText.length > 0) {
+      setCachedStaticJs(url, { status, headers, bodyB64 });
+    }
     await sendFn('Fetch.fulfillRequest', {
       requestId: ev.requestId,
-      responseCode: Number(ev.responseStatusCode) || 200,
+      responseCode: status,
       responseHeaders: headers,
-      body: Buffer.from(patched, 'utf8').toString('base64')
+      body: bodyB64
     });
   } catch {
     await sendFn('Fetch.continueResponse', { requestId: ev.requestId }).catch(() => {});
@@ -94,6 +178,8 @@ export function buildVisibleLaunchArgs({
   args.push(
     '--no-first-run',
     '--no-default-browser-check',
+    '--disable-translate',
+    '--lang=vi',
     '--disable-extensions',
     '--disable-sync',
     '--disable-background-mode',
@@ -108,7 +194,7 @@ export function buildVisibleLaunchArgs({
     '--metrics-recording-only',
     '--no-pings',
     '--renderer-process-limit=1',
-    '--disk-cache-size=20971520',
+    '--disk-cache-size=67108864',
     '--js-flags=--max-old-space-size=192',
     '--disable-features=msEdgeFirstRunExperience,msEdgeSidebarV2,EdgeDiscoverFeed,EdgeShoppingAssist,EdgeFollow,EdgeCollections,EdgeWorkspaces,msEdgeMiniMenu,Translate,OptimizationHints,MediaRouter,CalculateNativeWinOcclusion',
     '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
@@ -637,7 +723,7 @@ export class BrowserPoolManager {
       }
 
       const needsAuth = Boolean(proxyGroup?.proxyUrl && proxyGroup?.username && !/^socks/i.test(proxyGroup.proxyUrl));
-      const patterns = [{ urlPattern: '*game.js*', requestStage: 'Response' }];
+      const patterns = [...STATIC_JS_FETCH_PATTERNS];
       if (blockHeavyAssets) {
         patterns.push(
           { resourceType: 'Image', requestStage: 'Request' },
@@ -654,7 +740,7 @@ export class BrowserPoolManager {
 
       page.onCdp('Fetch.requestPaused', async (ev) => {
         try {
-          if (await handleGameJsResponsePaused((m, p) => page.send(m, p), ev)) return;
+          if (await handleStaticJsFetchPaused((m, p) => page.send(m, p), ev)) return;
           const type = ev.resourceType;
           const url = String(ev.request?.url || '').toLowerCase();
           if (blockHeavyAssets && (type === 'Image' || /\.(png|jpg|jpeg|gif|webp|ico|bmp|svg)(\?|$)/i.test(url))) {
@@ -757,6 +843,7 @@ export class BrowserPoolManager {
     const port = await getFreePort();
     const userDataDir = path.join(this.profilesDir, `inspect-${accountId}-${Date.now().toString(36)}`);
     fs.mkdirSync(userDataDir, { recursive: true });
+    writeNoTranslatePreferences(userDataDir);
     const cleanupInspectProfile = () => {
       try {
         fs.rmSync(userDataDir, { recursive: true, force: true });
@@ -794,6 +881,7 @@ export class BrowserPoolManager {
       }
       const fallbackDir = path.join(this.profilesDir, `inspect-${accountId}-fb-${Date.now().toString(36)}`);
       fs.mkdirSync(fallbackDir, { recursive: true });
+      writeNoTranslatePreferences(fallbackDir);
       const fbArgs = buildVisibleLaunchArgs({
         port: 0,
         userDataDir: fallbackDir,
@@ -851,7 +939,7 @@ export class BrowserPoolManager {
           });
         }
 
-        const visiblePatterns = [{ urlPattern: '*game.js*', requestStage: 'Response' }];
+        const visiblePatterns = [...STATIC_JS_FETCH_PATTERNS];
         if (needsAuth) visiblePatterns.push({ urlPattern: '*', requestStage: 'Request' });
         await client.send('Fetch.enable', {
           patterns: visiblePatterns,
@@ -859,7 +947,7 @@ export class BrowserPoolManager {
         }, sessionId).catch(() => {});
         client.on(`session:${sessionId}:Fetch.requestPaused`, async (ev) => {
           try {
-            if (await handleGameJsResponsePaused((m, p) => client.send(m, p, sessionId), ev)) return;
+            if (await handleStaticJsFetchPaused((m, p) => client.send(m, p, sessionId), ev)) return;
             await client.send('Fetch.continueRequest', { requestId: ev.requestId }, sessionId);
           } catch {}
         });

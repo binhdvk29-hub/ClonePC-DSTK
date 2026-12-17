@@ -744,6 +744,11 @@ window.__VLM_GAME_ACTIONS__ = {
     if (typeof l !== "undefined" && l && (l.dg || l.tower)) {
       return { ok: false, reason: "in_instance" };
     }
+    if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+        (typeof localRewardPending === "function" && localRewardPending()) ||
+        (window.localGameStorage && window.localGameStorage.frozen)) {
+      return { ok: false, reason: "busy" };
+    }
     try {
       const zStart = Math.max(0, zoneIdx | 0);
       const aWant = Math.max(0, altIdx | 0);
@@ -757,8 +762,14 @@ window.__VLM_GAME_ACTIONS__ = {
             !MapsEngine.isMapAvailable(Un[z][a - 1].id)) {
           return false;
         }
+        const serverAuth = typeof localEquipmentSourceActive === "function" && localEquipmentSourceActive();
         if (o.mode === "quest" || o.mode === "dg") o.mode = "farm";
         o.autoMap = false;
+        if (serverAuth) {
+          // Never mutate protected field o.zalt or call $() directly under progressionAuthority; pass alt via 5th arg to On()
+          const res = On(z, reasonMsg, false, true, a);
+          return res !== false;
+        }
         (o.zalt || (o.zalt = {}))[z] = a;
         const ok = !!On(z, reasonMsg, false, true);
         if (ok) {
@@ -1379,6 +1390,34 @@ var __vlmRestoreScrolls = function (saved) {
     '    if (!retry && !sourceBatchId) await storage.flush();';
   if (patched.includes(flushAnchor)) {
     patched = patched.replace(flushAnchor, () => flushRepl);
+  }
+
+  const preloadPrepareAnchor =
+    '  prepare: async function () {\n' +
+    '    if (!window.localGameLoading) return;\n' +
+    '    await window.localGameLoading.preload(this);\n' +
+    '    window.localGameLoading.finish();\n' +
+    '  },';
+  const preloadPrepareRepl =
+    '  prepare: async function () {\n' +
+    '    if (!window.localGameLoading) return;\n' +
+    '    if (window.__VLM_SKIP_DRAW__) { window.localGameLoading.finish(); return; }\n' +
+    '    await window.localGameLoading.preload(this);\n' +
+    '    window.localGameLoading.finish();\n' +
+    '  },';
+  if (patched.includes(preloadPrepareAnchor)) {
+    patched = patched.replace(preloadPrepareAnchor, () => preloadPrepareRepl);
+  }
+
+  const preloadCollectAnchor =
+    '  collect: function () {\n' +
+    '    const urls = new Set(Object.keys(of));';
+  const preloadCollectRepl =
+    '  collect: function () {\n' +
+    '    if (window.__VLM_SKIP_DRAW__) return [];\n' +
+    '    const urls = new Set(Object.keys(of));';
+  if (patched.includes(preloadCollectAnchor)) {
+    patched = patched.replace(preloadCollectAnchor, () => preloadCollectRepl);
   }
 
   return patched;

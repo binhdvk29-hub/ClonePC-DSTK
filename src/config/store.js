@@ -7,11 +7,14 @@ export const DEFAULT_GAME_URL = 'https://volamidle.vn/';
 export const MAX_ACCOUNTS_PER_IP = 4;
 
 export const EVENT_EXCHANGE_ITEMS = [
-  { key: 'dhb', label: 'Đại Hồng Bao', desc: 'Mở ra KNB không khóa' },
-  { key: 'hb', label: 'Hồng Bao', desc: 'Tiểu Hồng Bao (Bạc / KNB)' },
-  { key: 'tt', label: 'Tiên Thảo Lộ', desc: 'x2 kinh nghiệm luyện công' },
-  { key: 'ttsp', label: 'Tiên Thảo Lộ Đặc Biệt', desc: 'x2.5 kinh nghiệm cao cấp' },
-  { key: 'qht', label: 'Quế Hoa Tửu', desc: 'Tăng may mắn / thuộc tính' }
+  { key: 'qht', index: 0, cost: 10, label: 'Quế Hoa Tửu', desc: '10 Chuông Vàng' },
+  { key: 'ldt', index: 1, cost: 35, label: 'Lệnh Bài Dã Tẩu', desc: '35 Chuông Vàng' },
+  { key: 'hb', index: 2, cost: 50, label: 'Hồng Bao', desc: '50 Chuông Vàng' },
+  { key: 'rngua', index: 3, cost: 80, label: 'Rương Ngựa', desc: '80 Chuông Vàng' },
+  { key: 'ttsp', index: 4, cost: 150, label: 'Tiên Thảo Lộ Đặc Biệt', desc: '150 Chuông Vàng' },
+  { key: 'dhb', index: 5, cost: 300, label: 'Đại Hồng Bao', desc: '300 Chuông Vàng' },
+  { key: 'vlmt', index: 6, cost: 400, label: 'Võ Lâm Mật Tịch', desc: '400 Chuông Vàng' },
+  { key: 'ttk', index: 7, cost: 400, label: 'Tẩy Tủy Kinh', desc: '400 Chuông Vàng' }
 ];
 
 const SECT_ALIAS_LIST = [
@@ -114,7 +117,7 @@ export function defaultAutoConfig(role = 'CLONE') {
     uyThacWhenOut: false,
     treoMayToiManHinh: true,
     autoApplyGamePrefs: true,
-    autoSellJunk: true,
+    autoSellJunk: false,
     preferredServer: '',
     // v622 / volamidle.vn & Christmas 2026 options
     characterSlot: 0,
@@ -147,7 +150,7 @@ export function defaultAutoConfig(role = 'CLONE') {
     buyQtyTtsp: 1,
     buyQtyQht: 1,
     afterDailyMode: 'farm',
-    autoSellTown: true,
+    autoSellTown: false,
     ensureAutoCombat: true,
     autoRide: false,
     evChristmasCheckIn: true,
@@ -155,6 +158,9 @@ export function defaultAutoConfig(role = 'CLONE') {
     evChristmasBoss: true,
     evChristmasTree: true,
     evChristmasTreeHonor: true,
+    evChristmasShopItems: [],
+    evChristmasContribute: false,
+    evChristmasContributeTarget: 0,
     evSeasonalExchange: false
   };
 }
@@ -198,7 +204,7 @@ export function compactFarmPreset() {
     uyThacWhenOut: false,
     treoMayToiManHinh: true,
     autoApplyGamePrefs: true,
-    autoSellJunk: true,
+    autoSellJunk: false,
     preferredServer: '',
     // v622 / volamidle.vn & Christmas 2026 options
     characterSlot: 0,
@@ -231,7 +237,7 @@ export function compactFarmPreset() {
     buyQtyTtsp: 1,
     buyQtyQht: 1,
     afterDailyMode: 'farm',
-    autoSellTown: true,
+    autoSellTown: false,
     ensureAutoCombat: true,
     autoRide: false,
     evChristmasCheckIn: true,
@@ -239,6 +245,9 @@ export function compactFarmPreset() {
     evChristmasBoss: true,
     evChristmasTree: true,
     evChristmasTreeHonor: true,
+    evChristmasShopItems: [],
+    evChristmasContribute: false,
+    evChristmasContributeTarget: 0,
     evSeasonalExchange: false
   };
 }
@@ -303,6 +312,7 @@ export function defaultSettings() {
     autoWarpEnabled: false,
     autoWarpOptInMigrated: true,
     edgeDefaultMigratedV1011: true,
+    humanMode: false,
     autoWarpMaxTunnels: 1,
     githubRepo: 'binhdvk29-hub/ClonePC-DSTK',
     githubBranch: 'main'
@@ -422,7 +432,13 @@ export function normalizeAccount(raw = {}, existing = null) {
   mergedAuto.uyThacWhenOut = Boolean(mergedAuto.uyThacWhenOut);
   mergedAuto.treoMayToiManHinh = mergedAuto.treoMayToiManHinh !== false;
   mergedAuto.autoApplyGamePrefs = mergedAuto.autoApplyGamePrefs !== false;
-  mergedAuto.autoSellJunk = mergedAuto.autoSellJunk !== false;
+  mergedAuto.autoSellJunk = false;
+  mergedAuto.autoSellTown = false;
+  mergedAuto.evChristmasShopItems = Array.isArray(mergedAuto.evChristmasShopItems)
+    ? [...new Set(mergedAuto.evChristmasShopItems.map((x) => String(x || '').trim()).filter(Boolean))]
+    : [];
+  mergedAuto.evChristmasContribute = Boolean(mergedAuto.evChristmasContribute);
+  mergedAuto.evChristmasContributeTarget = Math.max(0, Math.min(770, Math.floor(Number(mergedAuto.evChristmasContributeTarget) || 0)));
   mergedAuto.preferredServer = String(mergedAuto.preferredServer || '').trim();
   const normSect = normalizeSectInfo({
     sectShort: raw.sectShort ?? existing?.sectShort ?? '',
@@ -728,6 +744,7 @@ export class ConfigStore {
     next.autoWarpEnabled = Boolean(next.autoWarpEnabled);
     next.autoWarpOptInMigrated = true;
     next.edgeDefaultMigratedV1011 = true;
+    next.humanMode = Boolean(next.humanMode);
     next.autoWarpMaxTunnels = Math.max(1, Math.min(MAX_WARP_TUNNELS, Math.floor(Number(next.autoWarpMaxTunnels) || 1)));
     next.githubRepo = String(next.githubRepo || 'binhdvk29-hub/ClonePC-DSTK').trim() || 'binhdvk29-hub/ClonePC-DSTK';
     next.githubBranch = String(next.githubBranch || 'main').trim() || 'main';

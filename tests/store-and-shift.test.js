@@ -17,6 +17,7 @@ import {
   buildShiftPlan,
   canStartAccountOnIp,
   computeBossSpeedEvaluation,
+  computeLevelEvaluation,
   computeQueueOrderPreview,
   computeTowerSpeedEvaluation,
   evaluateAccountFarmDone,
@@ -200,7 +201,7 @@ test('compactFarmPreset and dailyProgress persistence work correctly', () => {
   }
 });
 
-test('getBossHkWindow and normalizeSlotId resolve 4 daily slots accurately (GMT+7)', () => {
+test('getBossHkWindow and normalizeSlotId resolve 12:00 & 20:00 daily slots and ad-hoc Admin Boss accurately (GMT+7)', () => {
   const vnTimeMs = (y, m, d, hh, mm) => Date.UTC(y, m - 1, d, hh, mm, 0) - 7 * 3600_000;
 
   assert.equal(normalizeSlotId('2026-01-05_720'), '2026-1-5_720');
@@ -220,10 +221,19 @@ test('getBossHkWindow and normalizeSlotId resolve 4 daily slots accurately (GMT+
   const idleMid = getBossHkWindow(vnTimeMs(2026, 12, 10, 12, 30), { prepMinutes: 3 });
   assert.equal(idleMid.active, false);
   assert.equal(idleMid.phase, 'IDLE');
-  assert.equal(idleMid.nextLabel, '15:30');
-  assert.equal(idleMid.minutesUntilNext, (15 * 60 + 30) - (12 * 60 + 30));
+  assert.equal(idleMid.nextLabel, '20:00');
+  assert.equal(idleMid.minutesUntilNext, (20 * 60) - (12 * 60 + 30));
 
-  const idleLate = getBossHkWindow(vnTimeMs(2026, 12, 10, 22, 31), { prepMinutes: 3 });
+  const adHocStart = vnTimeMs(2026, 12, 10, 15, 0);
+  const adHocPrep = getBossHkWindow(adHocStart - 2 * 60_000, {
+    prepMinutes: 3,
+    adHocWindow: { startsAt: adHocStart, endsAt: adHocStart + 30 * 60_000 }
+  });
+  assert.equal(adHocPrep.active, true);
+  assert.equal(adHocPrep.adHoc, true);
+  assert.equal(adHocPrep.phase, 'PREP');
+
+  const idleLate = getBossHkWindow(vnTimeMs(2026, 12, 10, 20, 31), { prepMinutes: 3 });
   assert.equal(idleLate.active, false);
   assert.equal(idleLate.nextLabel, '12:00');
 });
@@ -750,23 +760,32 @@ test('Rolling Phase 2 Tower + 24h Speed Evaluation + Lien Dau daily gate work co
     const evalDay2 = computeTowerSpeedEvaluation(day2Accounts, vnDate, after24hNow);
     assert.equal(evalDay2.evalReady, true);
     assert.equal(evalDay2.byAccountId.get('fast1').tier, 'FAST');
-    assert.equal(evalDay2.byAccountId.get('mid1').tier, 'MEDIUM');
+    assert.equal(evalDay2.byAccountId.get('mid1').tier, 'FAST');
     assert.equal(evalDay2.byAccountId.get('slow1').tier, 'MEDIUM');
     assert.equal(evalDay2.byAccountId.get('nearTop').tier, 'SLOW');
-    assert.equal(evalDay2.byAccountId.get('keepSlow').tier, 'PINNED');
+    assert.equal(evalDay2.byAccountId.get('keepSlow').tier, 'SLOW');
+    assert.equal(evalDay2.byAccountId.get('keepSlow').pinned, true);
+    assert.ok(evalDay2.byAccountId.get('keepSlow').label.startsWith('📌 '));
 
-    // Boss HK speed evaluation & wave ordering (fastest boss killer first, slowest last, pinned protected)
+    // Boss HK speed evaluation & wave ordering (pinned still ranked in tiers, still prioritized in wave)
     const bossTestAccs = [
-      { id: 'bSlow', username: 'bSlow', role: 'CLONE', proxyGroupId: 'direct', enabled: true, dailyProgress: { bossAvgSec: 420 } },
-      { id: 'bFast', username: 'bFast', role: 'CLONE', proxyGroupId: 'direct', enabled: true, dailyProgress: { bossAvgSec: 45 } },
-      { id: 'bMid', username: 'bMid', role: 'CLONE', proxyGroupId: 'direct', enabled: true, dailyProgress: { bossAvgSec: 120 } },
-      { id: 'bPin', username: 'bPin', role: 'CLONE', proxyGroupId: 'direct', enabled: true, keepRunningAfterDaily: true, dailyProgress: { bossAvgSec: 600 } }
+      { id: 'bSlow', username: 'bSlow', role: 'CLONE', proxyGroupId: 'direct', enabled: true, dailyProgress: { bossAvgSec: 420, lastLevel: 40 } },
+      { id: 'bFast', username: 'bFast', role: 'CLONE', proxyGroupId: 'direct', enabled: true, dailyProgress: { bossAvgSec: 45, lastLevel: 65 } },
+      { id: 'bMid', username: 'bMid', role: 'CLONE', proxyGroupId: 'direct', enabled: true, dailyProgress: { bossAvgSec: 120, lastLevel: 50 } },
+      { id: 'bPin', username: 'bPin', role: 'CLONE', proxyGroupId: 'direct', enabled: true, keepRunningAfterDaily: true, dailyProgress: { bossAvgSec: 600, lastLevel: 72 } }
     ];
     const bossEval = computeBossSpeedEvaluation(bossTestAccs);
     assert.equal(bossEval.byAccountId.get('bFast').tier, 'FAST');
     assert.equal(bossEval.byAccountId.get('bMid').tier, 'MEDIUM');
-    assert.equal(bossEval.byAccountId.get('bSlow').tier, 'SLOW');
-    assert.equal(bossEval.byAccountId.get('bPin').tier, 'PINNED');
+    assert.equal(bossEval.byAccountId.get('bSlow').tier, 'MEDIUM');
+    assert.equal(bossEval.byAccountId.get('bPin').tier, 'SLOW');
+    assert.equal(bossEval.byAccountId.get('bPin').pinned, true);
+
+    const lvlEval = computeLevelEvaluation(bossTestAccs);
+    assert.equal(lvlEval.byAccountId.get('bPin').rank, 1);
+    assert.equal(lvlEval.byAccountId.get('bPin').tier, 'FAST');
+    assert.equal(lvlEval.byAccountId.get('bPin').lvl, 72);
+    assert.equal(lvlEval.byAccountId.get('bSlow').rank, 4);
 
     const bossPlan = selectBossHkWavePlan({
       accounts: bossTestAccs,

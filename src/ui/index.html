@@ -528,6 +528,7 @@
     <span class="sep"></span>
     <button id="btnProxyMgr" title="Quản lý Proxy &amp; nạp file WireGuard .conf">🌐 Proxy / VPN</button>
     <button id="btnFreeRam" title="Gom rác RAM &amp; diệt tiến trình thừa">🧹 Dọn RAM</button>
+    <button id="btnClearWebData" title="Xóa dữ liệu cache &amp; lịch sử web (giữ nguyên đăng nhập)">🧼 Xóa DL &amp; Lịch sử web</button>
     <button id="btnCompactPreset" title="Áp dụng Preset Farm Gọn KNB cho tất cả tài khoản">⚡ Farm gọn</button>
     <button id="btnSleepScreen" title="Tối màn hình khi treo máy 24/7">🌑 Treo máy</button>
     <span class="sp"></span>
@@ -634,6 +635,10 @@
   </div>
   <div class="dlg-body">
     <div id="proxyListSummary" class="note" style="margin-bottom:6px;font-weight:600;color:#0b5cad;"></div>
+    <div class="form-row" style="margin-bottom:6px;">
+      <button type="button" id="btnCheckExitIps" class="sm" title="Kiểm tra IP đầu ra của tất cả Proxy và cảnh báo nếu trùng IP">🔍 Kiểm tra trùng Exit IP</button>
+      <span id="proxyExitIpWarn" class="note" style="margin:0;"></span>
+    </div>
     <div id="proxyListEdit" style="margin-bottom:10px;"></div>
     <fieldset><legend>Thêm Proxy SOCKS5 / HTTP</legend>
       <div class="grid-2" style="gap:6px;">

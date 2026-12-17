@@ -408,14 +408,21 @@ function renderTableAndSummary() {
   getSelectedAccount();
   const savedIdxMap = new Map(accounts.map((a, i) => [a.id, i]));
   const isOnlineStatus = (st) => ['RUNNING', 'LOGGING_IN', 'STARTING', 'TRANSFERRING', 'PAUSED_VISIBLE'].includes(st);
-  const displayAccounts = pinRunningTop
-    ? [...accounts].sort((a, b) => {
-        const oa = isOnlineStatus(a.runtime?.status) ? 0 : 1;
-        const ob = isOnlineStatus(b.runtime?.status) ? 0 : 1;
-        if (oa !== ob) return oa - ob;
-        return (savedIdxMap.get(a.id) ?? 0) - (savedIdxMap.get(b.id) ?? 0);
-      })
-    : accounts;
+  const getAccLvl = (a) => Number(a.runtime?.telemetry?.level || a.runtime?.lvl || a.runtime?.level || a.dailyProgress?.lastLevel || 0);
+  const hasAnyLvl = accounts.some((a) => getAccLvl(a) > 0);
+  const displayAccounts = [...accounts].sort((a, b) => {
+    if (pinRunningTop) {
+      const oa = isOnlineStatus(a.runtime?.status) ? 0 : 1;
+      const ob = isOnlineStatus(b.runtime?.status) ? 0 : 1;
+      if (oa !== ob) return oa - ob;
+    }
+    if (hasAnyLvl) {
+      const la = getAccLvl(a);
+      const lb = getAccLvl(b);
+      if (lb !== la) return lb - la;
+    }
+    return (savedIdxMap.get(a.id) ?? 0) - (savedIdxMap.get(b.id) ?? 0);
+  });
 
   const pxMap = new Map((state.proxyGroups || []).map((g) => [g.id, g]));
   const tbody = document.getElementById('accountsTbody');
@@ -551,7 +558,7 @@ function captureActiveTabIntoDraft() {
       ck('aTt2Mua', 'autoBuyTtsp'); ac.tt2Mua = ac.autoBuyTtsp;
       ck('aQht', 'autoUseQht'); ac.qht = ac.autoUseQht;
       ck('aQhtMua', 'autoBuyQht'); ac.qhtMua = ac.autoBuyQht;
-      ck('aSellJunk', 'autoSellTown'); ac.autoSellJunk = ac.autoSellTown;
+      ac.autoSellTown = false; ac.autoSellJunk = false;
       ck('aEnsureCombat', 'ensureAutoCombat');
       ck('aAntiLag', 'antiLagCorner');
       ck('aEvXmasCheckin', 'evChristmasCheckIn');
@@ -559,7 +566,17 @@ function captureActiveTabIntoDraft() {
       ck('aEvXmasBoss', 'evChristmasBoss');
       ck('aEvXmasTree', 'evChristmasTree');
       ck('aEvXmasTreeHonor', 'evChristmasTreeHonor');
-      ck('aEvSeasonal', 'evSeasonalExchange');
+      ck('aEvXmasContribute', 'evChristmasContribute');
+      const contribTargetEl = document.getElementById('aEvXmasContributeTarget');
+      if (contribTargetEl) ac.evChristmasContributeTarget = Math.max(0, Math.min(770, Math.floor(Number(contribTargetEl.value || 0))));
+      const goldBellEls = document.querySelectorAll('.aGoldBellItem');
+      if (goldBellEls.length > 0) {
+        ac.doiNguyenLieu = Array.from(goldBellEls).filter((el) => el.checked).map((el) => el.value);
+      }
+      const silverBellEls = document.querySelectorAll('.aSilverBellItem');
+      if (silverBellEls.length > 0) {
+        ac.evChristmasShopItems = Array.from(silverBellEls).filter((el) => el.checked).map((el) => el.value);
+      }
       const slotEl = document.getElementById('aCharSlot');
       if (slotEl) ac.characterSlot = Math.max(0, Math.min(2, Number(slotEl.value || 0)));
       const ldtQtyEl = document.getElementById('aLdtQty');
@@ -664,6 +681,7 @@ function captureActiveTabIntoDraft() {
     if (document.getElementById('setAutoWarpMax')) draftSettings.autoWarpMaxTunnels = Number(val('setAutoWarpMax') || 1);
     if (document.getElementById('setHeadless')) draftSettings.headless = Boolean(chk('setHeadless'));
     if (document.getElementById('setPreferShell')) draftSettings.preferHeadlessShell = Boolean(chk('setPreferShell'));
+    if (document.getElementById('setHumanMode')) draftSettings.humanMode = Boolean(chk('setHumanMode'));
     if (document.getElementById('setLowRam')) draftSettings.lowRamMode = Boolean(chk('setLowRam'));
     if (document.getElementById('setBlockAssets')) draftSettings.blockHeavyAssets = Boolean(chk('setBlockAssets'));
     if (document.getElementById('setLightCanvas')) draftSettings.disableCanvasRender = Boolean(chk('setLightCanvas'));
@@ -801,10 +819,45 @@ function renderAutoTab(body, acc) {
         <label class="ck"><input type="checkbox" id="aEvXmasBoss" ${ac.evChristmasBoss !== false ? 'checked' : ''} /> ⛄ Boss Tuyết Ma (12h &amp; 20h VN)</label>
         <label class="ck"><input type="checkbox" id="aEvXmasTree" ${ac.evChristmasTree !== false ? 'checked' : ''} /> 🎁 Nhận quà mốc Cây Thông</label>
         <label class="ck"><input type="checkbox" id="aEvXmasTreeHonor" ${ac.evChristmasTreeHonor !== false ? 'checked' : ''} /> 🏅 Nhận Tâm Nghĩa Hiệp (Vinh Dự + tự nhận Thư)</label>
-        <label class="ck"><input type="checkbox" id="aEvSeasonal" ${ac.evSeasonalExchange ? 'checked' : ''} /> 🔔 Đổi quà Chuông Vàng ngày</label>
+        <div style="border-top:1px dashed #ddd;margin:6px 0 4px;padding-top:5px;">
+          <div style="font-weight:600;margin-bottom:3px;">🔔 Đổi Chuông Vàng <span class="note" style="margin:0">(Đang có: <b>${acc.runtime?.tokens ?? '—'}</b> Chuông)</span></div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:2px 6px;margin-bottom:5px;">
+            ${[
+              { key: 'qht', label: 'Quế Hoa Tửu', cost: 10 },
+              { key: 'ldt', label: 'Lệnh Bài Dã Tẩu', cost: 35 },
+              { key: 'hb', label: 'Hồng Bao', cost: 50 },
+              { key: 'rngua', label: 'Rương Ngựa', cost: 80 },
+              { key: 'ttsp', label: 'TTL Đặc Biệt', cost: 150 },
+              { key: 'dhb', label: 'Đại Hồng Bao', cost: 300 },
+              { key: 'vlmt', label: 'Võ Lâm Mật Tịch', cost: 400 },
+              { key: 'ttk', label: 'Tẩy Tủy Kinh', cost: 400 }
+            ].map((it) => {
+              const selList = Array.isArray(ac.doiNguyenLieu) ? ac.doiNguyenLieu : [];
+              const checked = selList.some((x) => String(x || '').toLowerCase() === it.key || String(x || '').toLowerCase() === it.label.toLowerCase());
+              return `<label class="ck" style="margin:0;font-size:11px;"><input type="checkbox" class="aGoldBellItem" value="${it.key}" ${checked ? 'checked' : ''} /> ${esc(it.label)} <span class="note" style="margin:0">(${it.cost})</span></label>`;
+            }).join('')}
+          </div>
+          <div style="font-weight:600;margin-bottom:3px;">❄️ Đổi Chuông Bạc <span class="note" style="margin:0">(Đang có: <b>${acc.runtime?.silverBells ?? '—'}</b> Chuông)</span></div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:2px 6px;margin-bottom:4px;">
+            ${(() => {
+              const shopList = (Array.isArray(acc.runtime?.christmasShop) && acc.runtime.christmasShop.length > 0)
+                ? acc.runtime.christmasShop
+                : (Array.isArray(state.latestChristmasShop) ? state.latestChristmasShop : []);
+              if (shopList.length === 0) {
+                return '<div class="note" style="grid-column:1/-1;margin:0;">Sẽ tự nạp danh sách quà Chuông Bạc ngay khi acc vào game.</div>';
+              }
+              const selShop = new Set(Array.isArray(ac.evChristmasShopItems) ? ac.evChristmasShopItems : []);
+              return shopList.map((it) => `<label class="ck" style="margin:0;font-size:11px;"><input type="checkbox" class="aSilverBellItem" value="${esc(it.key)}" ${selShop.has(it.key) ? 'checked' : ''} /> ${esc(it.name)} <span class="note" style="margin:0">(${it.cost} · ${it.used}/${it.limit})</span></label>`).join('');
+            })()}
+          </div>
+          <div class="form-row" style="margin-bottom:4px;">
+            <label class="ck" style="margin:0"><input type="checkbox" id="aEvXmasContribute" ${ac.evChristmasContribute ? 'checked' : ''} /> 🎄 Góp Chuông vào Cây Thông</label>
+            <input type="number" id="aEvXmasContributeTarget" min="0" max="770" value="${ac.evChristmasContributeTarget || 0}" style="width:54px" title="Tổng mục tiêu góp (0 = góp hết Chuông hiện có)" />
+            <span class="note" style="margin:0">(0 = hết${acc.runtime?.treeContributed != null ? ` · Đã góp ${acc.runtime.treeContributed}` : ''})</span>
+          </div>
+        </div>
         <div style="border-top:1px dashed #ddd;margin:6px 0 4px;padding-top:5px;">
           <label class="ck"><input type="checkbox" id="aEnsureCombat" ${ac.ensureAutoCombat !== false ? 'checked' : ''} /> ⚔️ Luôn giữ bật Tự động đánh (#ctrlBtn)</label>
-          <label class="ck"><input type="checkbox" id="aSellJunk" ${ac.autoSellTown !== false ? 'checked' : ''} /> 🗑️ Tự về thành bán đồ thừa</label>
           <div class="form-row">
             <label class="ck" style="margin:0"><input type="checkbox" id="aAntiLag" ${ac.antiLagCorner !== false ? 'checked' : ''} /> Chống kẹt góc lag sau:</label>
             <input type="number" id="aAntiLagSec" min="5" max="120" value="${ac.antiLagDelaySec || 12}" style="width:52px" /> giây
@@ -1054,6 +1107,7 @@ function renderSummaryTab(body) {
               <th style="padding:3px 6px;border-bottom:1px solid #d9d9d9;text-align:right;">KNB hôm nay / Tổng</th>
               <th style="padding:3px 6px;border-bottom:1px solid #d9d9d9;text-align:right;">Treo</th>
               <th style="padding:3px 6px;border-bottom:1px solid #d9d9d9;text-align:right;">KNB/giờ</th>
+              <th style="padding:3px 6px;border-bottom:1px solid #d9d9d9;">Tốp Lv</th>
               <th style="padding:3px 6px;border-bottom:1px solid #d9d9d9;">Tốp Boss</th>
               <th style="padding:3px 6px;border-bottom:1px solid #d9d9d9;">Tốp Tháp</th>
               <th style="padding:3px 6px;border-bottom:1px solid #d9d9d9;">Ghi chú / Nghẽn</th>
@@ -1062,14 +1116,18 @@ function renderSummaryTab(body) {
           <tbody>
             ${auditRows.map((a) => {
               const am = a.auditMetrics || {};
-              const bt = a.bossSpeedEval?.label || (a.keepRunningAfterDaily ? '📌 Ghim (Không phân tốp)' : (a.dailyProgress?.bossAvgSec ? `~${a.dailyProgress.bossAvgSec}s` : '—'));
-              const tt = a.towerSpeedEval?.label || (a.keepRunningAfterDaily ? '📌 Ghim (Không phân tốp)' : (a.dailyProgress?.towerSpeedFpm ? `${a.dailyProgress.towerSpeedFpm}t/p` : '—'));
+              const pinPrefix = a.keepRunningAfterDaily ? '📌 ' : '';
+              const lvRaw = Number(a.runtime?.telemetry?.level || a.runtime?.lvl || a.dailyProgress?.lastLevel || 0);
+              const lt = a.levelEval?.label || (lvRaw > 0 ? `${pinPrefix}Lv.${lvRaw}` : '—');
+              const bt = a.bossSpeedEval?.label || (a.dailyProgress?.bossAvgSec ? `${pinPrefix}~${a.dailyProgress.bossAvgSec}s` : (a.keepRunningAfterDaily ? '📌 —' : '—'));
+              const tt = a.towerSpeedEval?.label || (a.dailyProgress?.towerSpeedFpm ? `${pinPrefix}${a.dailyProgress.towerSpeedFpm}t/p` : (a.keepRunningAfterDaily ? '📌 —' : '—'));
               const sectTag = a.sectShort ? `<span class="tag-sect">${esc(a.sectShort)}</span>` : '';
               return `<tr>
                 <td style="padding:3px 6px;border-bottom:1px solid #f0f0f0;"><b>${esc(a.charName || a.username)}</b>${sectTag}</td>
                 <td style="padding:3px 6px;border-bottom:1px solid #f0f0f0;text-align:right;"><b>${fmtNum(am.knbSentToday || 0)}</b> <span class="note">/ ${fmtNum(a.stats?.totalKnbSent || 0)}</span></td>
                 <td style="padding:3px 6px;border-bottom:1px solid #f0f0f0;text-align:right;">${am.runMinutesToday || 0}p</td>
                 <td style="padding:3px 6px;border-bottom:1px solid #f0f0f0;text-align:right;font-weight:600;color:${(am.knbPerHour || 0) > 0 ? 'var(--green)' : 'var(--muted)'};">${am.knbPerHour ? fmtNum(am.knbPerHour) : '0'}</td>
+                <td style="padding:3px 6px;border-bottom:1px solid #f0f0f0;">${esc(lt)}</td>
                 <td style="padding:3px 6px;border-bottom:1px solid #f0f0f0;">${esc(bt)}</td>
                 <td style="padding:3px 6px;border-bottom:1px solid #f0f0f0;">${esc(tt)}</td>
                 <td style="padding:3px 6px;border-bottom:1px solid #f0f0f0;">${esc(am.bottleneck || 'Ổn định')}</td>
@@ -1180,7 +1238,8 @@ function renderPcTab(body) {
     <div class="grid-2">
       <fieldset><legend>Tối ưu RAM, CPU &amp; Trình duyệt nền</legend>
         <label class="ck"><input type="checkbox" id="setHeadless" ${s.headless !== false ? 'checked' : ''} /> Chạy ẩn siêu nhẹ (Headless)</label>
-        <label class="ck"><input type="checkbox" id="setPreferShell" ${s.preferHeadlessShell !== false ? 'checked' : ''} /> Ưu tiên lõi chrome-headless-shell (giảm ~30–40% RAM)</label>
+        <label class="ck"><input type="checkbox" id="setPreferShell" ${s.preferHeadlessShell === true ? 'checked' : ''} /> Ưu tiên lõi chrome-headless-shell (tắt = dùng msedge nhẹ RAM)</label>
+        <label class="ck"><input type="checkbox" id="setHumanMode" ${s.humanMode ? 'checked' : ''} /> 🤖 Tôi không phải Robot <span class="note" style="margin:0">(giãn nhịp đăng nhập &amp; giãn cách gửi Thư ngẫu nhiên tự nhiên hơn)</span></label>
         <label class="ck"><input type="checkbox" id="setLowRam" ${s.lowRamMode !== false ? 'checked' : ''} /> Chế độ Siêu tiết kiệm RAM (máy ≤ 16GB)</label>
         <label class="ck"><input type="checkbox" id="setBlockAssets" ${s.blockHeavyAssets !== false ? 'checked' : ''} /> Chặn tải Ảnh, Âm thanh &amp; Font tầng mạng</label>
         <label class="ck"><input type="checkbox" id="setLightCanvas" ${s.disableCanvasRender !== false ? 'checked' : ''} /> Giảm hiệu ứng Canvas + Tắt GPU/CSS animation</label>
@@ -1866,6 +1925,48 @@ document.getElementById('btnFreeRam').onclick = async () => {
     btn.textContent = prev;
   }
 };
+document.getElementById('btnClearWebData')?.addEventListener('click', async () => {
+  if (!confirm('Xóa toàn bộ cache & lịch sử trình duyệt của ứng dụng?\n(Giữ nguyên toàn bộ tài khoản, cài đặt và phiên đăng nhập)')) return;
+  const btn = document.getElementById('btnClearWebData');
+  const prev = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '⏳ Đang xóa...';
+  try {
+    const res = await api('/api/system/clear-web-data', 'POST');
+    toast(`Đã xóa cache & lịch sử trên ${res.tabsCleared || 0} tab (+${res.itemsRemoved || 0} mục trên đĩa)`);
+  } catch (e) { alert(e.message); } finally {
+    btn.disabled = false;
+    btn.textContent = prev;
+  }
+});
+document.getElementById('btnCheckExitIps')?.addEventListener('click', async () => {
+  const btn = document.getElementById('btnCheckExitIps');
+  const warnEl = document.getElementById('proxyExitIpWarn');
+  const prev = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '⏳ Đang kiểm tra...';
+  if (warnEl) { warnEl.style.color = '#666'; warnEl.textContent = 'Đang đo Exit IP từng Proxy...'; }
+  try {
+    const res = await api('/api/proxies/check-exit-ips', 'POST');
+    const dups = Array.isArray(res.duplicates) ? res.duplicates : [];
+    if (warnEl) {
+      if (dups.length > 0) {
+        warnEl.style.color = '#b91c1c';
+        warnEl.style.fontWeight = '600';
+        warnEl.textContent = `⚠️ TRÙNG IP: ${dups.map((d) => `${d.ip} (${d.groups.join(' + ')})`).join(' | ')}`;
+      } else {
+        warnEl.style.color = '#15803d';
+        warnEl.style.fontWeight = '600';
+        warnEl.textContent = `✅ ${res.results?.length || 0} proxy đều khác IP (IP gốc: ${res.hostIp || '—'})`;
+      }
+    }
+  } catch (e) {
+    if (warnEl) { warnEl.style.color = '#b91c1c'; warnEl.textContent = `❌ ${e.message}`; }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = prev;
+  }
+});
 
 // Auto-save active tab changes + Footer Apply All
 async function persistCurrentDraftNow({ silentToast = false } = {}) {

@@ -146,6 +146,14 @@ export function createDashboardServer({ store, coordinator, shutdownToken = '', 
         const result = await coordinator.freeRamAll();
         return sendJson(res, 200, result);
       }
+      if (m === 'POST' && p === '/api/system/clear-web-data') {
+        const result = await coordinator.clearWebData();
+        return sendJson(res, 200, result);
+      }
+      if (m === 'POST' && p === '/api/proxies/check-exit-ips') {
+        const result = await coordinator.checkProxyExitIps();
+        return sendJson(res, 200, result);
+      }
       if (m === 'POST' && p === '/api/system/reset-transfer-stats') {
         const resetCount = coordinator.resetTransferStats();
         return sendJson(res, 200, { ok: true, resetCount });

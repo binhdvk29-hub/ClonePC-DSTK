@@ -1,4 +1,6 @@
 import EventEmitter from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
 import os from 'node:os';
 import { execFile } from 'node:child_process';
 import { BrowserPoolManager, findBrowserExecutable, isHeadlessShellPath } from '../cdp/browser-pool.js';
@@ -26,6 +28,7 @@ import {
   buildShiftPlan,
   canStartAccountOnIp,
   computeBossSpeedEvaluation,
+  computeLevelEvaluation,
   computeTowerSpeedEvaluation,
   computeQueueOrderPreview,
   evaluateAccountFarmDone,
@@ -350,7 +353,11 @@ export class Coordinator extends EventEmitter {
 
   _enqueueStaggered(fn, groupKey = 'direct') {
     const key = String(groupKey || 'direct');
-    const delayMs = this.store.getSettings().staggerLoginMs || 4500;
+    const stNow = this.store.getSettings();
+    const baseDelay = stNow.staggerLoginMs || 4500;
+    const delayMs = stNow.humanMode
+      ? Math.max(1200, Math.round(baseDelay * (0.75 + Math.random() * 0.6)))
+      : baseDelay;
     const prev = this._loginQueuesByGroup.get(key) || Promise.resolve();
     const next = prev.then(async () => {
       try {
@@ -961,6 +968,31 @@ export class Coordinator extends EventEmitter {
     } else if (msg.type === 'telemetry' && msg.data && typeof msg.data === 'object') {
       rt.lastTelemetryAt = Date.now();
       rt.telemetry = msg.data;
+      if (typeof msg.data.level === 'number' && msg.data.level > 0) {
+        rt.lvl = msg.data.level;
+        const curAcc = this.store.getAccount(accountId);
+        if (curAcc && curAcc.dailyProgress?.lastLevel !== msg.data.level) {
+          this.store.updateAccountDailyProgress(accountId, { lastLevel: msg.data.level });
+        }
+      }
+      if (typeof msg.data.tokens === 'number' && msg.data.tokens >= 0) rt.tokens = msg.data.tokens;
+      if (typeof msg.data.silverBells === 'number' && msg.data.silverBells >= 0) rt.silverBells = msg.data.silverBells;
+      if (Array.isArray(msg.data.christmasShop) && msg.data.christmasShop.length > 0) {
+        rt.christmasShop = msg.data.christmasShop;
+        this.latestChristmasShop = msg.data.christmasShop;
+      }
+      if (typeof msg.data.treeContributed === 'number') rt.treeContributed = msg.data.treeContributed;
+      if (typeof msg.data.treeMinimum === 'number') rt.treeMinimum = msg.data.treeMinimum;
+      if (msg.data.adHocWorldBoss && Number(msg.data.adHocWorldBoss.startsAt) > 0) {
+        const prevStart = Number(this._adHocBossWindow?.startsAt) || 0;
+        const newStart = Number(msg.data.adHocWorldBoss.startsAt);
+        const newEnd = Number(msg.data.adHocWorldBoss.endsAt) || (newStart + BOSS_HK_DURATION_MIN * 60_000);
+        if (Math.abs(newStart - prevStart) > 60_000 && newEnd > Date.now()) {
+          this._adHocBossWindow = { startsAt: newStart, endsAt: newEnd };
+          this._log(accountId, '🐉 Phát hiện ô đếm ngược Boss HK do Admin mở đột xuất -> tự động kích hoạt lịch Boss HK!', 'warn');
+          this._triggerImmediateSchedulerStep();
+        }
+      }
       if (msg.data.actionStatus) rt.actionStatus = msg.data.actionStatus;
       if (typeof msg.data.goldNow === 'number' && Number.isFinite(msg.data.goldNow) && msg.data.goldNow >= 0) {
         rt.gold = Math.round(msg.data.goldNow / 10000);
@@ -1274,7 +1306,7 @@ export class Coordinator extends EventEmitter {
         if (!rt.autoInstalled || !verOk) {
           const autoScript = buildAutoPilotInjectScript({
             tabIndex: rt.tabIndex,
-            autoConfig: acc.autoConfig,
+            autoConfig: { ...(acc.autoConfig || {}), humanMode: Boolean(this.store.getSettings().humanMode) },
             touchMs: 0,
             immediate: true
           });
@@ -1283,7 +1315,10 @@ export class Coordinator extends EventEmitter {
           rt.lastAutoPushAt = Date.now();
           this._log(accountId, `Đã nạp lõi AutoPilot (${SCRIPT_VER})`);
         } else if (Date.now() - rt.lastAutoPushAt > 45000) {
-          await rt.page.evaluate(buildPushAutoConfigScript({ autoConfig: acc.autoConfig, immediate: false }), false, 10000).catch(() => {});
+          await rt.page.evaluate(buildPushAutoConfigScript({
+            autoConfig: { ...(acc.autoConfig || {}), humanMode: Boolean(this.store.getSettings().humanMode) },
+            immediate: false
+          }), false, 10000).catch(() => {});
           rt.lastAutoPushAt = Date.now();
         }
 
@@ -1526,6 +1561,14 @@ export class Coordinator extends EventEmitter {
     if (!acc || !rt.page || rt.status !== 'RUNNING') {
       return { ok: false, error: 'Tài khoản chưa sẵn sàng trong game' };
     }
+    if (!options.manual && acc.role !== 'MAIN' && this.store.getSettings().humanMode) {
+      const lastSent = Number(this._lastHumanMailAt || 0);
+      const minGap = 45_000 + Math.floor(Math.random() * 65_000);
+      if (lastSent > 0 && Date.now() - lastSent < minGap) {
+        return { ok: false, skipped: true, reason: 'human_mode_mail_spacing' };
+      }
+      this._lastHumanMailAt = Date.now();
+    }
 
     const smartTgdState = String(rt.telemetry?.smartTgdState || '');
     if (!options?.manual && acc.role !== 'MAIN' && acc.autoConfig?.theGiaoDich &&
@@ -1668,7 +1711,10 @@ export class Coordinator extends EventEmitter {
       return;
     }
     if (!rt.page || rt.status !== 'RUNNING') return;
-    await rt.page.evaluate(buildPushAutoConfigScript({ autoConfig: acc.autoConfig, immediate: true }), false);
+    await rt.page.evaluate(buildPushAutoConfigScript({
+      autoConfig: { ...(acc.autoConfig || {}), humanMode: Boolean(this.store.getSettings().humanMode) },
+      immediate: true
+    }), false);
     this._log(accountId, 'Đã cập nhật cấu hình Auto tức thì');
   }
 
@@ -1902,8 +1948,11 @@ export class Coordinator extends EventEmitter {
     const accounts = topo.accounts;
     const proxyGroups = topo.proxyGroups;
     const settings = this._getEffectiveSettings(rawSettings);
+    const activeAdHocBoss = this._adHocBossWindow && Date.now() < (Number(this._adHocBossWindow.endsAt) || 0)
+      ? this._adHocBossWindow
+      : null;
     const bossWin = settings.bossHkSchedulerEnabled !== false
-      ? getBossHkWindow(Date.now(), { prepMinutes: settings.bossHkPrepMinutes || 3, durationMinutes: BOSS_HK_DURATION_MIN })
+      ? getBossHkWindow(Date.now(), { prepMinutes: settings.bossHkPrepMinutes || 3, durationMinutes: BOSS_HK_DURATION_MIN, adHocWindow: activeAdHocBoss })
       : { active: false, phase: 'IDLE', slotId: '' };
 
     if (!bossWin.active && this._completedBossSlotId) {
@@ -2511,6 +2560,88 @@ export class Coordinator extends EventEmitter {
     return { ok: true, tabsCleaned: cleaned, orphansKilled: orphanRes.killedCount, system };
   }
 
+  async clearWebData() {
+    let tabsCleared = 0;
+    for (const [, rt] of this.workers.entries()) {
+      if (!rt.page || !['LOGGING_IN', 'RUNNING', 'TRANSFERRING'].includes(rt.status)) continue;
+      try {
+        await rt.page.send('Network.clearBrowserCache', {}, 4000).catch(() => {});
+        await rt.page.send('Page.resetNavigationHistory', {}, 4000).catch(() => {});
+        tabsCleared++;
+      } catch {}
+    }
+
+    let itemsRemoved = 0;
+    const cacheNames = new Set([
+      'Cache', 'Code Cache', 'GPUCache', 'DawnCache', 'GrShaderCache', 'ShaderCache',
+      'Service Worker', 'Media Cache', 'History', 'History-journal', 'Visited Links',
+      'Top Sites', 'Top Sites-journal', 'Network Action Predictor', 'Network Action Predictor-journal'
+    ]);
+    const cleanRoot = (rootDir) => {
+      if (!rootDir || !fs.existsSync(rootDir)) return;
+      const walk = (dir, depth = 0) => {
+        if (depth > 3) return;
+        let entries = [];
+        try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+        for (const ent of entries) {
+          const full = path.join(dir, ent.name);
+          if (cacheNames.has(ent.name)) {
+            try { fs.rmSync(full, { recursive: true, force: true }); itemsRemoved++; } catch {}
+          } else if (ent.isDirectory()) {
+            walk(full, depth + 1);
+          }
+        }
+      };
+      walk(rootDir, 0);
+    };
+    cleanRoot(this.pool.profilesDir);
+    cleanRoot(path.join(this.pool.dataDir || '', 'ui-profile'));
+
+    this._log(
+      null,
+      `🧼 Đã xóa cache & lịch sử web trên ${tabsCleared} tab đang chạy (+${itemsRemoved} mục cache/lịch sử trên đĩa, giữ nguyên đăng nhập)`,
+      'success'
+    );
+    this._emitState();
+    return { ok: true, tabsCleared, itemsRemoved };
+  }
+
+  async checkProxyExitIps() {
+    const hostIp = await this.autoWarp.fetchHostDirectIp().catch(() => '');
+    const groups = this.store.listProxyGroups().filter((g) => g.type === 'proxy' && g.proxyUrl);
+    const results = [];
+    const byIp = new Map();
+    if (hostIp) byIp.set(hostIp, ['IP Gốc (Trực tiếp)']);
+
+    for (const g of groups) {
+      try {
+        const r = await this.socksBridge.testProxyGroup(g, {
+          gameUrl: this.store.getSettings().gameUrl,
+          hostDirectIp: hostIp
+        });
+        const ip = String(r.exitIp || '').trim();
+        results.push({ id: g.id, name: g.name, ok: true, exitIp: ip, latencyMs: r.latencyMs, sameAsHost: Boolean(hostIp && ip === hostIp) });
+        if (ip) {
+          if (!byIp.has(ip)) byIp.set(ip, []);
+          byIp.get(ip).push(g.name);
+        }
+      } catch (e) {
+        results.push({ id: g.id, name: g.name, ok: false, error: e.message });
+      }
+    }
+
+    const duplicates = [];
+    for (const [ip, names] of byIp.entries()) {
+      if (names.length > 1) duplicates.push({ ip, groups: names });
+    }
+    if (duplicates.length > 0) {
+      this._log(null, `⚠️ CẢNH BÁO TRÙNG EXIT IP: ${duplicates.map((d) => `${d.ip} (${d.groups.join(', ')})`).join(' | ')}`, 'warn');
+    } else {
+      this._log(null, `✅ Kiểm tra ${results.length} proxy: không phát hiện trùng Exit IP (IP gốc: ${hostIp || 'không rõ'})`, 'success');
+    }
+    return { ok: true, hostIp, results, duplicates };
+  }
+
   sanitizeProxyGroupForUi(g) {
     if (!g) return g;
     if (g.type !== 'wireguard') {
@@ -2578,6 +2709,7 @@ export class Coordinator extends EventEmitter {
     const deferTowerSnap = false;
     const towerEval = computeTowerSpeedEvaluation(accounts, vnDate, Date.now());
     const bossEval = computeBossSpeedEvaluation(accounts);
+    const levelEval = computeLevelEvaluation(accounts, this.workers);
     const nowSnapMs = Date.now();
 
     const enrichedAccounts = rawAccounts.map((acc) => {
@@ -2616,6 +2748,7 @@ export class Coordinator extends EventEmitter {
         hasPassword: Boolean(acc.password),
         towerSpeedEval: towerEval.byAccountId.get(acc.id) || null,
         bossSpeedEval: bossEval.byAccountId.get(acc.id) || null,
+        levelEval: levelEval.byAccountId.get(acc.id) || null,
         auditMetrics: {
           knbSentToday: knbSentTodayAcc,
           runMinutesToday: Math.round(runSecToday / 60),
@@ -2633,6 +2766,12 @@ export class Coordinator extends EventEmitter {
           mainSkill: rt.mainSkill || acc.mainSkill || '',
           gold: rt.gold,
           knb: rt.knb,
+          lvl: rt.lvl || rt.telemetry?.level || acc.dailyProgress?.lastLevel || 0,
+          tokens: typeof rt.tokens === 'number' ? rt.tokens : (typeof rt.telemetry?.tokens === 'number' ? rt.telemetry.tokens : null),
+          silverBells: typeof rt.silverBells === 'number' ? rt.silverBells : (typeof rt.telemetry?.silverBells === 'number' ? rt.telemetry.silverBells : null),
+          christmasShop: rt.christmasShop || rt.telemetry?.christmasShop || null,
+          treeContributed: typeof rt.treeContributed === 'number' ? rt.treeContributed : null,
+          treeMinimum: typeof rt.treeMinimum === 'number' ? rt.treeMinimum : null,
           mapName: rt.mapName,
           actionStatus: rt.actionStatus,
           telemetry: rt.telemetry,
@@ -2784,6 +2923,7 @@ export class Coordinator extends EventEmitter {
         bossQueue: queuePreview.bossQueue
       },
       rareLootHistory: this.store.listRareLootHistory(),
+      latestChristmasShop: this.latestChristmasShop || [],
       queueSummary: {
         vnDate,
         schedulerMode: settings.schedulerMode || 'DYNAMIC_QUEUE',

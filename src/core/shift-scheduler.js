@@ -138,7 +138,7 @@ export function canStartAccountOnIp({ targetAccount, runningAccounts, proxyGroup
   return { allowed: true, current: onlineSameIp.length, cap };
 }
 
-export const BOSS_HK_SLOTS_MIN = [12 * 60, 15 * 60 + 30, 19 * 60 + 30, 22 * 60];
+export const BOSS_HK_SLOTS_MIN = [12 * 60, 20 * 60];
 export const BOSS_HK_DURATION_MIN = 30;
 
 function normNoAccent(s) {
@@ -186,10 +186,29 @@ export function normalizeSlotId(slotId) {
   return raw;
 }
 
-export function getBossHkWindow(nowMs = Date.now(), { prepMinutes = 3, durationMinutes = BOSS_HK_DURATION_MIN } = {}) {
+export function getBossHkWindow(nowMs = Date.now(), { prepMinutes = 3, durationMinutes = BOSS_HK_DURATION_MIN, adHocWindow = null } = {}) {
   const prep = Math.max(0, Number(prepMinutes) || 0);
   const dur = Math.max(1, Number(durationMinutes) || BOSS_HK_DURATION_MIN);
   const { vnDate, curMin } = getVnClock(nowMs);
+
+  // Ưu tiên trận Boss HK đột xuất do Admin mở (bắt từ ô đếm ngược #worldBossNotice)
+  if (adHocWindow && Number(adHocWindow.startsAt) > 0) {
+    const startMs = Number(adHocWindow.startsAt);
+    const endMs = Number(adHocWindow.endsAt) > startMs ? Number(adHocWindow.endsAt) : (startMs + dur * 60_000);
+    const prepMs = startMs - prep * 60_000;
+    if (nowMs >= prepMs && nowMs < endMs) {
+      const sClock = getVnClock(startMs);
+      return {
+        active: true,
+        adHoc: true,
+        phase: nowMs < startMs ? 'PREP' : 'FIGHT',
+        slotMin: sClock.curMin,
+        slotId: `${sClock.vnDate}_adhoc_${sClock.curMin}`,
+        label: `${formatHHMM(sClock.curMin)} (Admin)`,
+        minutesRemaining: Math.max(1, Math.ceil((endMs - nowMs) / 60_000))
+      };
+    }
+  }
 
   for (const slotMin of BOSS_HK_SLOTS_MIN) {
     const prepStart = slotMin - prep;
@@ -249,17 +268,6 @@ function assignPinnedAndThreeTiers(accounts, rankedEntries, formatMetric) {
   const fastCut = totalRanked <= 2 ? 1 : Math.max(1, Math.round(totalRanked / 3));
   const slowCut = totalRanked <= 1 ? 0 : (totalRanked === 2 ? 1 : Math.max(1, Math.round(totalRanked / 3)));
 
-  for (const acc of accounts) {
-    if (acc && acc.enabled && acc.keepRunningAfterDaily) {
-      byAccountId.set(acc.id, {
-        rank: 0,
-        totalRanked,
-        tier: 'PINNED',
-        label: '📌 Ghim (Không phân tốp)'
-      });
-    }
-  }
-
   for (let i = 0; i < totalRanked; i++) {
     const { acc, value } = rankedEntries[i];
     const rank = i + 1;
@@ -272,12 +280,14 @@ function assignPinnedAndThreeTiers(accounts, rankedEntries, formatMetric) {
       tier = 'SLOW';
       prefix = '🐢 Chậm';
     }
+    const pinMark = acc.keepRunningAfterDaily ? '📌 ' : '';
     byAccountId.set(acc.id, {
       rank,
       totalRanked,
       tier,
+      pinned: Boolean(acc.keepRunningAfterDaily),
       value,
-      label: `${prefix} #${rank} (${formatMetric(value)})`
+      label: `${pinMark}${prefix} #${rank} (${formatMetric(value)})`
     });
   }
   return byAccountId;
@@ -287,7 +297,6 @@ export function computeBossSpeedEvaluation(accounts = []) {
   const enabledAccounts = (accounts || []).filter((a) => a && a.enabled);
   const rankedList = [];
   for (const acc of enabledAccounts) {
-    if (acc.keepRunningAfterDaily) continue;
     const avgSec = Math.max(0, Number(acc.dailyProgress?.bossAvgSec || 0) || 0);
     if (avgSec > 0) rankedList.push({ acc, value: avgSec });
   }
@@ -295,9 +304,26 @@ export function computeBossSpeedEvaluation(accounts = []) {
   rankedList.sort((a, b) => a.value - b.value);
   const byAccountId = assignPinnedAndThreeTiers(enabledAccounts, rankedList, (v) => `~${Math.round(v)}s`);
   for (const [id, entry] of byAccountId.entries()) {
-    entry.avgSec = entry.tier === 'PINNED'
-      ? Math.max(0, Number((enabledAccounts.find((a) => a.id === id)?.dailyProgress?.bossAvgSec) || 0) || 0)
-      : entry.value;
+    entry.avgSec = entry.value;
+  }
+  return { evalReady: rankedList.length > 0, measuredCount: rankedList.length, byAccountId };
+}
+
+export function computeLevelEvaluation(accounts = [], runtimesById = null) {
+  const enabledAccounts = (accounts || []).filter((a) => a && a.enabled);
+  const rankedList = [];
+  for (const acc of enabledAccounts) {
+    const rt = runtimesById instanceof Map ? runtimesById.get(acc.id) : (runtimesById ? runtimesById[acc.id] : null);
+    const lvl = Math.max(
+      0,
+      Number(rt?.telemetry?.level ?? rt?.lvl ?? acc.dailyProgress?.lastLevel ?? 0) || 0
+    );
+    if (lvl > 0) rankedList.push({ acc, value: lvl });
+  }
+  rankedList.sort((a, b) => b.value - a.value);
+  const byAccountId = assignPinnedAndThreeTiers(enabledAccounts, rankedList, (v) => `Lv.${Math.round(v)}`);
+  for (const [id, entry] of byAccountId.entries()) {
+    entry.lvl = entry.value;
   }
   return { evalReady: rankedList.length > 0, measuredCount: rankedList.length, byAccountId };
 }
@@ -314,7 +340,6 @@ export function computeTowerSpeedEvaluation(accounts = [], vnDate = '', nowMs = 
     if (firstAt > 0 && (!earliestMeasureAt || firstAt < earliestMeasureAt)) {
       earliestMeasureAt = firstAt;
     }
-    if (acc.keepRunningAfterDaily) continue;
     if (fpm > 0) {
       rankedList.push({ acc, value: fpm });
     }
@@ -325,9 +350,7 @@ export function computeTowerSpeedEvaluation(accounts = [], vnDate = '', nowMs = 
   rankedList.sort((a, b) => b.value - a.value);
   const byAccountId = assignPinnedAndThreeTiers(towerAccounts, rankedList, (v) => `${v}t/p`);
   for (const [id, entry] of byAccountId.entries()) {
-    entry.fpm = entry.tier === 'PINNED'
-      ? Math.max(0, Number((towerAccounts.find((a) => a.id === id)?.dailyProgress?.towerSpeedFpm) || 0) || 0)
-      : entry.value;
+    entry.fpm = entry.value;
   }
 
   return {

@@ -95,6 +95,7 @@ const TABS_ROW1 = [
 ];
 const TABS_ROW2 = [
   ['summary', 'Thông tin tổng'],
+  ['stats', '📈 Thống kê'],
   ['logs', 'Nhật ký'],
   ['pc', 'Cài đặt PC']
 ];
@@ -1211,6 +1212,127 @@ function renderLogs() {
   if (nearBottom) box.scrollTop = box.scrollHeight;
 }
 
+function renderStatsTab(body) {
+  const scrollTop = body.scrollTop;
+  const intel = state.intel || {};
+  const snap = intel.serverSnapshot || null;
+  const b3 = intel.benchmarkB3 || { bySect: [], byMap: [], bottlenecks: [] };
+  const pulse = intel.dropPulse || { totalTracked: 0, last1hTotal: 0, avgPerHour6h: 0, trend: 'STABLE', byKind1h: {} };
+  const conclusions = Array.isArray(intel.conclusions) ? intel.conclusions : [];
+  const serverEvents = Array.isArray(intel.serverEvents) ? intel.serverEvents : [];
+  const alerts = Array.isArray(intel.alerts) ? intel.alerts : [];
+  const drops = Array.isArray(intel.drops) ? intel.drops : [];
+  const market = Array.isArray(intel.market) ? intel.market : [];
+  const tips = Array.isArray(intel.tips) ? intel.tips : [];
+
+  const levelStyle = (lvl) => {
+    if (lvl === 'danger') return 'background:#fef2f2;border:1px solid #fecaca;color:#991b1b;';
+    if (lvl === 'warn') return 'background:#fffbeb;border:1px solid #fde68a;color:#92400e;';
+    if (lvl === 'opportunity') return 'background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;';
+    return 'background:#f0f9ff;border:1px solid #bae6fd;color:#075985;';
+  };
+  const trendBadge = pulse.trend === 'SURGE'
+    ? '<span style="color:#15803d;font-weight:700;">📈 TĂNG ĐỘT BIẾN</span>'
+    : pulse.trend === 'DROP'
+      ? '<span style="color:#b91c1c;font-weight:700;">📉 GIẢM MẠNH</span>'
+      : '<span style="color:#0b5cad;font-weight:600;">➖ Ổn định</span>';
+
+  const concHtml = conclusions.length > 0
+    ? conclusions.map((c) => `<div style="${levelStyle(c.level)}padding:5px 8px;border-radius:4px;margin-bottom:5px;font-size:11.5px;"><b>${esc(c.title)}</b><div style="margin-top:2px;opacity:0.92;">→ ${esc(c.advice)}</div></div>`).join('')
+    : '<div class="note">Đang thu thập dữ liệu server & dàn acc...</div>';
+
+  const renderBenchRows = (rows) => rows.length > 0
+    ? rows.map((r) => `<tr>
+        <td style="padding:3px 6px;border-bottom:1px solid #f0f0f0;"><b>${esc(r.name)}</b></td>
+        <td style="padding:3px 6px;border-bottom:1px solid #f0f0f0;text-align:right;">${r.count}</td>
+        <td style="padding:3px 6px;border-bottom:1px solid #f0f0f0;text-align:right;">${r.avgLvl ? `Lv.${r.avgLvl}` : '—'}</td>
+        <td style="padding:3px 6px;border-bottom:1px solid #f0f0f0;text-align:right;font-weight:600;color:${r.avgKnbPerHour > 0 ? 'var(--green)' : 'var(--muted)'};">${fmtNum(r.avgKnbPerHour)}</td>
+        <td style="padding:3px 6px;border-bottom:1px solid #f0f0f0;text-align:right;">${fmtNum(r.knbToday)}</td>
+        <td style="padding:3px 6px;border-bottom:1px solid #f0f0f0;text-align:right;">${fmtNum(r.avgGoldVan)}v</td>
+      </tr>`).join('')
+    : '<tr><td colspan="6" class="note" style="padding:6px;text-align:center;">Chưa đủ dữ liệu treo.</td></tr>';
+
+  const renderFeed = (items, emptyMsg) => items.length > 0
+    ? items.slice(0, 25).map((it) => `<div style="font-size:11px;line-height:1.45;border-bottom:1px dashed #eee;padding:2px 0;"><span class="note" style="margin:0 4px 0 0;">[${esc(formatShortVnHm(it.at))}]</span><b>${esc(it.sender)}</b>: ${esc(it.text)}</div>`).join('')
+    : `<div class="note">${emptyMsg}</div>`;
+
+  body.innerHTML = `
+    <fieldset><legend>🎯 Kết luận &amp; Khuyến nghị sớm <button type="button" id="btnRefreshIntel" class="sm" style="margin-left:6px;padding:1px 6px;">🔄 Quét Server ngay</button></legend>
+      <div class="grid-3" style="margin-bottom:6px;font-size:11.5px;">
+        <div>Server Online: <b>${intel.onlineCount || '—'} người</b></div>
+        <div>Đồng bộ trang bị: <b style="color:${snap?.equipmentSourcePaused ? '#b91c1c' : '#15803d'};">${snap ? (snap.equipmentSourcePaused ? '⚠️ ĐANG TẠM KHÓA' : '✅ Bình thường') : 'Đang quét…'}</b></div>
+        <div>Boot ID: <code style="font-size:10px;">${esc(snap?.bootId ? String(snap.bootId).slice(0, 14) : '—')}</code></div>
+      </div>
+      ${concHtml}
+    </fieldset>
+
+    <div class="grid-2">
+      <fieldset><legend>📊 B3 — Hiệu suất theo Môn Phái</legend>
+        <div style="max-height:165px;overflow:auto;">
+          <table style="width:100%;border-collapse:collapse;font-size:11px;">
+            <thead><tr style="background:#f3f5f8;position:sticky;top:0;">
+              <th style="padding:3px 6px;border-bottom:1px solid #d9d9d9;text-align:left;">Phái</th>
+              <th style="padding:3px 6px;border-bottom:1px solid #d9d9d9;text-align:right;">Acc</th>
+              <th style="padding:3px 6px;border-bottom:1px solid #d9d9d9;text-align:right;">Lv TB</th>
+              <th style="padding:3px 6px;border-bottom:1px solid #d9d9d9;text-align:right;">KNB/g</th>
+              <th style="padding:3px 6px;border-bottom:1px solid #d9d9d9;text-align:right;">KNB ngày</th>
+              <th style="padding:3px 6px;border-bottom:1px solid #d9d9d9;text-align:right;">Bạc TB</th>
+            </tr></thead>
+            <tbody>${renderBenchRows(b3.bySect)}</tbody>
+          </table>
+        </div>
+      </fieldset>
+      <fieldset><legend>🗺️ B3 — Hiệu suất theo Map luyện công</legend>
+        <div style="max-height:165px;overflow:auto;">
+          <table style="width:100%;border-collapse:collapse;font-size:11px;">
+            <thead><tr style="background:#f3f5f8;position:sticky;top:0;">
+              <th style="padding:3px 6px;border-bottom:1px solid #d9d9d9;text-align:left;">Bản đồ</th>
+              <th style="padding:3px 6px;border-bottom:1px solid #d9d9d9;text-align:right;">Acc</th>
+              <th style="padding:3px 6px;border-bottom:1px solid #d9d9d9;text-align:right;">Lv TB</th>
+              <th style="padding:3px 6px;border-bottom:1px solid #d9d9d9;text-align:right;">KNB/g</th>
+              <th style="padding:3px 6px;border-bottom:1px solid #d9d9d9;text-align:right;">KNB ngày</th>
+              <th style="padding:3px 6px;border-bottom:1px solid #d9d9d9;text-align:right;">Bạc TB</th>
+            </tr></thead>
+            <tbody>${renderBenchRows(b3.byMap)}</tbody>
+          </table>
+        </div>
+      </fieldset>
+    </div>
+
+    ${b3.bottlenecks?.length > 0 ? `<fieldset><legend>⚠️ Acc tụt hiệu suất cần lưu ý (${b3.bottlenecks.length})</legend>${b3.bottlenecks.map((bn) => `<div style="font-size:11px;line-height:1.45;"><b>${esc(bn.name)}</b> (${esc(bn.sect)}${bn.lvl ? ` · Lv.${bn.lvl}` : ''}): ${esc(bn.reason)}</div>`).join('')}</fieldset>` : ''}
+
+    <fieldset><legend>🕵️ B4 — Nhịp rơi đồ / Mảnh HKMP &amp; Biến động Server</legend>
+      <div class="grid-3" style="margin-bottom:6px;font-size:11.5px;">
+        <div>1 giờ qua: <b>${pulse.last1hTotal} món</b> (TB 6h: ${pulse.avgPerHour6h}/g) · ${trendBadge}</div>
+        <div>Chi tiết 1h: Mảnh HKMP <b>${pulse.byKind1h?.shard || 0}</b> · HKMP <b>${pulse.byKind1h?.hkmp || 0}</b> · Đồ Phổ <b>${pulse.byKind1h?.doPho || 0}</b></div>
+        <div>Biến động Server: <b>${serverEvents.length}</b> sự kiện</div>
+      </div>
+      ${serverEvents.length > 0 ? `<div style="max-height:90px;overflow:auto;background:#fffbeb;border:1px solid #fde68a;padding:4px 7px;margin-bottom:6px;">${serverEvents.map((ev) => `<div style="font-size:11px;"><span class="note" style="margin:0 4px 0 0;">[${esc(formatShortVnHm(ev.at))}]</span><b>${esc(ev.summary)}</b></div>`).join('')}</div>` : ''}
+      <div class="grid-2">
+        <div>
+          <div style="font-weight:600;margin-bottom:3px;">⚠️ Cảnh báo lỗi đồ đạc / tỉ lệ / GM (${alerts.length})</div>
+          <div style="max-height:140px;overflow:auto;border:1px solid #f1d4d4;background:#fffafa;padding:4px 6px;">${renderFeed(alerts, 'Chưa ghi nhận cảnh báo lỗi đồ hoặc thông báo Admin nào.')}</div>
+        </div>
+        <div>
+          <div style="font-weight:600;margin-bottom:3px;">🎁 Tin rơi HKMP / Mảnh / Đồ Phổ (${drops.length})</div>
+          <div style="max-height:140px;overflow:auto;border:1px solid #dce6f2;background:#f8fbff;padding:4px 6px;">${renderFeed(drops, 'Chưa có thông báo rơi đồ hiếm trên kênh hệ thống.')}</div>
+        </div>
+      </div>
+      <div class="grid-2" style="margin-top:6px;">
+        <div>
+          <div style="font-weight:600;margin-bottom:3px;">💰 Nhu cầu Mua / Bán trên Kênh Thế Giới (${market.length})</div>
+          <div style="max-height:130px;overflow:auto;border:1px solid #e5e7eb;background:#fafafa;padding:4px 6px;">${renderFeed(market, 'Chưa có tin rao mua/bán nào.')}</div>
+        </div>
+        <div>
+          <div style="font-weight:600;margin-bottom:3px;">💡 Mẹo chơi &amp; Thảo luận hiệu quả (${tips.length})</div>
+          <div style="max-height:130px;overflow:auto;border:1px solid #e5e7eb;background:#fafafa;padding:4px 6px;">${renderFeed(tips, 'Chưa ghi nhận thảo luận mẹo/hướng đi nào.')}</div>
+        </div>
+      </div>
+    </fieldset>
+  `;
+  body.scrollTop = scrollTop;
+}
+
 function renderLogsTab(body) {
   body.innerHTML = `
     <fieldset><legend>Nhật ký Hoạt động &amp; Dồn tài nguyên trực tiếp</legend>
@@ -1295,6 +1417,8 @@ function renderActiveTab(forceFormRefresh = false) {
     renderLogsTab(body);
   } else if (activeTab === 'summary') {
     renderSummaryTab(body);
+  } else if (activeTab === 'stats') {
+    renderStatsTab(body);
   } else {
     // Form tabs ('auto', 'mail', 'tower', 'acc', 'pc'): never wipe DOM while staying on same tab/account unless forced
     if (!forceFormRefresh && body.dataset.renderedTab === activeTab && body.dataset.renderedAcc === (acc?.id || '')) {
@@ -1386,6 +1510,21 @@ document.getElementById('tabBody').addEventListener('click', async (ev) => {
   if (!btn) return;
   const acc = getSelectedAccount();
   try {
+    if (btn.id === 'btnRefreshIntel') {
+      const prev = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '⏳ Đang quét...';
+      try {
+        const res = await api('/api/intel/refresh', 'POST');
+        toast(res.ok ? `Đã cập nhật trạng thái Server (${res.changes?.length || 0} biến động mới)` : `Lỗi quét server: ${res.error || ''}`);
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = prev;
+      }
+      return;
+    }
     if (btn.id === 'btnInstallShell') {
       const prev = btn.textContent;
       btn.disabled = true;

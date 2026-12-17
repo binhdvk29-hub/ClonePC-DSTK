@@ -18,6 +18,7 @@ import {
   computeHardwareSpecRecommendation
 } from './auto-warp.js';
 import { Socks5BridgeManager } from './socks5-bridge.js';
+import { ServerIntelTracker } from './server-intel.js';
 import {
   BOSS_HK_DURATION_MIN,
   BOSS_HK_SLOTS_MIN,
@@ -59,6 +60,18 @@ export class Coordinator extends EventEmitter {
     });
     this.autoWarp.cleanupOrphanProcesses();
     this.socksBridge = new Socks5BridgeManager();
+    this.serverIntel = new ServerIntelTracker({ gameUrl: store.getSettings().gameUrl });
+    this._intelTimer = setInterval(() => {
+      this.serverIntel.setGameUrl(this.store.getSettings().gameUrl);
+      this.serverIntel.pollServerConfig().then((r) => {
+        if (r?.changes?.length > 0) {
+          this._log(null, `🕵️ Phát hiện biến động Server: ${r.changes.map((c) => c.field).join(', ')}`, 'warn');
+          this._emitState();
+        }
+      }).catch(() => {});
+    }, 180_000);
+    if (this._intelTimer.unref) this._intelTimer.unref();
+    setTimeout(() => { this.serverIntel.pollServerConfig().catch(() => {}); }, 3000).unref?.();
 
     this._cachedPoolMem = { totalPrivateMb: 0, totalWorkingSetMb: 0, processCount: 0 };
     this._installingShell = false;
@@ -983,6 +996,9 @@ export class Coordinator extends EventEmitter {
       }
       if (typeof msg.data.treeContributed === 'number') rt.treeContributed = msg.data.treeContributed;
       if (typeof msg.data.treeMinimum === 'number') rt.treeMinimum = msg.data.treeMinimum;
+      if ((Array.isArray(msg.data.chatBatch) && msg.data.chatBatch.length > 0) || typeof msg.data.chatOnline === 'number') {
+        this.serverIntel.ingestChatBatch(msg.data.chatBatch || [], msg.data.chatOnline);
+      }
       if (msg.data.adHocWorldBoss && Number(msg.data.adHocWorldBoss.startsAt) > 0) {
         const prevStart = Number(this._adHocBossWindow?.startsAt) || 0;
         const newStart = Number(msg.data.adHocWorldBoss.startsAt);
@@ -2642,6 +2658,13 @@ export class Coordinator extends EventEmitter {
     return { ok: true, hostIp, results, duplicates };
   }
 
+  async refreshServerIntel() {
+    this.serverIntel.setGameUrl(this.store.getSettings().gameUrl);
+    const res = await this.serverIntel.pollServerConfig();
+    this._emitState();
+    return res;
+  }
+
   sanitizeProxyGroupForUi(g) {
     if (!g) return g;
     if (g.type !== 'wireguard') {
@@ -2924,6 +2947,7 @@ export class Coordinator extends EventEmitter {
       },
       rareLootHistory: this.store.listRareLootHistory(),
       latestChristmasShop: this.latestChristmasShop || [],
+      intel: this.serverIntel.getSnapshot(enrichedAccounts, vnDate),
       queueSummary: {
         vnDate,
         schedulerMode: settings.schedulerMode || 'DYNAMIC_QUEUE',

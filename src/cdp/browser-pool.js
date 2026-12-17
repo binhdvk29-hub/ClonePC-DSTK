@@ -646,27 +646,43 @@ export class BrowserPoolManager {
         throw new Error('Không tìm thấy chrome-headless-shell, Microsoft Edge hoặc Google Chrome trên máy.');
       }
 
-      const reusable = this.instances.find(
-        (b) => b.headless && b.exePath === exePath && b.activeContexts.size < this.maxTabsPerBrowser
-      );
-      if (reusable) return reusable;
+      let targetExePath = exePath;
+      const launchForExe = async (chosenExe) => {
+        const reusable = this.instances.find(
+          (b) => b.headless && b.exePath === chosenExe && b.activeContexts.size < this.maxTabsPerBrowser
+        );
+        if (reusable) return reusable;
 
-      const id = `pool-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-      const port = await getFreePort();
-      const userDataDir = path.join(this.profilesDir, id);
-      const inst = new BrowserInstance({
-        id,
-        exePath,
-        userDataDir,
-        port,
-        headless: settings.headless !== false,
-        maxContexts: this.maxTabsPerBrowser,
-        lowRamMode: settings.lowRamMode !== false,
-        v8MaxHeapMb: settings.v8MaxHeapMb || 128
-      });
-      await inst.launch();
-      this.instances.push(inst);
-      return inst;
+        const id = `pool-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+        const port = await getFreePort();
+        const userDataDir = path.join(this.profilesDir, id);
+        const inst = new BrowserInstance({
+          id,
+          exePath: chosenExe,
+          userDataDir,
+          port,
+          headless: settings.headless !== false,
+          maxContexts: this.maxTabsPerBrowser,
+          lowRamMode: settings.lowRamMode !== false,
+          v8MaxHeapMb: settings.v8MaxHeapMb || 128
+        });
+        await inst.launch();
+        this.instances.push(inst);
+        return inst;
+      };
+
+      try {
+        return await launchForExe(targetExePath);
+      } catch (err) {
+        if (!isHeadlessShellPath(targetExePath)) throw err;
+        const fallbackExe = findBrowserExecutable(settings.browserPath, {
+          dataDir: this.dataDir,
+          preferHeadlessShell: false,
+          requireVisibleGui: false
+        });
+        if (!fallbackExe || fallbackExe === targetExePath) throw err;
+        return await launchForExe(fallbackExe);
+      }
     } finally {
       release();
     }

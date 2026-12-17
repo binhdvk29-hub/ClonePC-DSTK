@@ -302,6 +302,7 @@ export function defaultSettings() {
     bossHkBurstMaxTabs: 8,
     autoWarpEnabled: false,
     autoWarpOptInMigrated: true,
+    edgeDefaultMigratedV1011: true,
     autoWarpMaxTunnels: 1,
     githubRepo: 'binhdvk29-hub/ClonePC-DSTK',
     githubBranch: 'main'
@@ -635,6 +636,11 @@ export class ConfigStore {
         settings.autoWarpOptInMigrated = true;
         migrated = true;
       }
+      if (!parsed.settings || !parsed.settings.edgeDefaultMigratedV1011) {
+        settings.preferHeadlessShell = false;
+        settings.edgeDefaultMigratedV1011 = true;
+        migrated = true;
+      }
       const accounts = Array.isArray(parsed.accounts)
         ? parsed.accounts.map((a) => {
           const norm = normalizeAccount(a);
@@ -721,6 +727,7 @@ export class ConfigStore {
     next.bossHkBurstMaxTabs = Math.max(4, Math.min(128, Number(next.bossHkBurstMaxTabs) || 8));
     next.autoWarpEnabled = Boolean(next.autoWarpEnabled);
     next.autoWarpOptInMigrated = true;
+    next.edgeDefaultMigratedV1011 = true;
     next.autoWarpMaxTunnels = Math.max(1, Math.min(MAX_WARP_TUNNELS, Math.floor(Number(next.autoWarpMaxTunnels) || 1)));
     next.githubRepo = String(next.githubRepo || 'binhdvk29-hub/ClonePC-DSTK').trim() || 'binhdvk29-hub/ClonePC-DSTK';
     next.githubBranch = String(next.githubBranch || 'main').trim() || 'main';

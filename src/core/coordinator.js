@@ -622,6 +622,7 @@ export class Coordinator extends EventEmitter {
     if (rt.page) {
       try {
         await rt.page.evaluate("window.__pcQueryGame ? window.__pcQueryGame('luu', null, 3500) : null", true, 8000).catch(() => null);
+        await rt.page.evaluate("(async () => { try { if (window.localGameStorage && typeof window.localGameStorage.flush === 'function') await Promise.race([window.localGameStorage.flush(), new Promise(r => setTimeout(r, 3500))]); } catch {} return true; })()", true, 5000).catch(() => null);
         const snap = await rt.page.evaluate('window.__pcSnapshotStorage ? window.__pcSnapshotStorage() : null', true, 8000);
         if (snap) this.store.saveSessionSnapshot(accountId, snap);
       } catch {}

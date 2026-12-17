@@ -1,10 +1,20 @@
+import crypto from 'node:crypto';
+
 /**
  * Builds the preload script injected via CDP `Page.addScriptToEvaluateOnNewDocument`.
- * - Restores saved localStorage snapshot before page scripts initialize.
+ * - Restores saved localStorage auth snapshot before page scripts initialize.
  * - Bridges `window.AndroidBridge` telemetry & logs to Node via `window.__pcBridgeEmit`.
  * - Enforces 1.0x stealth rAF throttling (~8.7 FPS headless) with safeDelta <= 155ms.
  * - Spoofs `visibilityState = 'visible'` so Chrome headless never freezes game loops.
  */
+function derivePerAccountDeviceId(seed, accountId) {
+  const cleanSeed = /^[a-zA-Z0-9-]{8,64}$/.test(String(seed || '')) ? String(seed) : '';
+  const cleanAcc = String(accountId || '').trim();
+  if (!cleanAcc) return cleanSeed;
+  const h = crypto.createHash('sha256').update(`${cleanSeed || 'dstk'}:${cleanAcc}`).digest('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
 export function buildPreloadScript({
   tabIndex = 0,
   accountId = '',
@@ -17,7 +27,8 @@ export function buildPreloadScript({
     ? JSON.stringify(sessionSnapshot)
     : 'null';
   const clampedMs = Math.max(50, Math.min(500, Number(fpsHeadlessMs) || 115));
-  const cleanDev = /^[a-zA-Z0-9-]{8,64}$/.test(String(deviceIdSeed || '')) ? String(deviceIdSeed) : '';
+  const sharedSeed = /^[a-zA-Z0-9-]{8,64}$/.test(String(deviceIdSeed || '')) ? String(deviceIdSeed) : '';
+  const cleanDev = derivePerAccountDeviceId(sharedSeed, accountId);
 
   return `(function () {
   'use strict';
@@ -28,13 +39,16 @@ export function buildPreloadScript({
   window.__deviceOptProfile = 'mobile_tablet';
 
   // 1. Restore saved localStorage & sessionStorage auth tokens before game scripts read them
+  function isStaleSaveKey(k) {
+    return /^jxidle(?:$|_[23](?:_bak)?$|_bak$|_slot$|_stash)/.test(String(k || ''));
+  }
   try {
     var initSnap = ${snapJson};
     if (initSnap && typeof initSnap === 'object') {
       var keys = Object.keys(initSnap);
       for (var i = 0; i < keys.length; i++) {
         var k = keys[i];
-        if (typeof initSnap[k] === 'string') {
+        if (!isStaleSaveKey(k) && typeof initSnap[k] === 'string') {
           localStorage.setItem(k, initSnap[k]);
         }
       }
@@ -47,14 +61,16 @@ export function buildPreloadScript({
           }
         }
       }
-      if (typeof initSnap.jxidle_slot === 'string' && /^[0-9]$/.test(initSnap.jxidle_slot) && !sessionStorage.getItem('jxidle_in')) {
-        sessionStorage.setItem('jxidle_in', initSnap.jxidle_slot);
-      }
     }
+    var sharedSeed = ${JSON.stringify(sharedSeed)};
     var devSeed = ${JSON.stringify(cleanDev)};
-    if (devSeed) {
-      if (!localStorage.getItem('jxDev')) localStorage.setItem('jxDev', devSeed);
-      document.cookie = 'jxdev=' + devSeed + '; path=/; max-age=31536000; SameSite=Lax; Secure';
+    if (devSeed && typeof location !== 'undefined' && /^https?:/i.test(location.protocol)) {
+      var curDev = localStorage.getItem('jxDev');
+      if (!curDev || (sharedSeed && curDev === sharedSeed && devSeed !== sharedSeed)) {
+        localStorage.setItem('jxDev', devSeed);
+        curDev = devSeed;
+      }
+      document.cookie = 'jxdev=' + curDev + '; path=/; max-age=31536000; SameSite=Lax; Secure';
     }
   } catch (eSnap) {}
 
@@ -64,7 +80,7 @@ export function buildPreloadScript({
     try {
       for (var i = 0; i < localStorage.length; i++) {
         var k = localStorage.key(i);
-        if (k) out[k] = localStorage.getItem(k);
+        if (k && !isStaleSaveKey(k)) out[k] = localStorage.getItem(k);
       }
     } catch (eOut) {}
     try {
@@ -249,6 +265,17 @@ export function buildPreloadScript({
       setTimeout(flushRaf, effectiveInterval);
     }
 
+    var nativeToStringMap = new WeakMap();
+    var origFnToString = Function.prototype.toString;
+    var maskedFnToString = function () {
+      if (nativeToStringMap.has(this)) return nativeToStringMap.get(this);
+      return origFnToString.apply(this, arguments);
+    };
+    try {
+      nativeToStringMap.set(maskedFnToString, 'function toString() { [native code] }');
+      Function.prototype.toString = maskedFnToString;
+    } catch (eFts) {}
+
     var stealthRaf = function (cb) {
       if (typeof cb !== 'function') return 0;
       var id = rafId++;
@@ -256,7 +283,10 @@ export function buildPreloadScript({
       scheduleTick();
       return id;
     };
-    try { stealthRaf.toString = function () { return 'function requestAnimationFrame() { [native code] }'; }; } catch (eTs1) {}
+    try {
+      nativeToStringMap.set(stealthRaf, 'function requestAnimationFrame() { [native code] }');
+      stealthRaf.toString = function () { return 'function requestAnimationFrame() { [native code] }'; };
+    } catch (eTs1) {}
     window.requestAnimationFrame = stealthRaf;
 
     var stealthCancelRaf = function (id) {
@@ -265,7 +295,28 @@ export function buildPreloadScript({
         try { origCancelRaf(id); } catch (eC) {}
       }
     };
-    try { stealthCancelRaf.toString = function () { return 'function cancelAnimationFrame() { [native code] }'; }; } catch (eTs2) {}
+    try {
+      nativeToStringMap.set(stealthCancelRaf, 'function cancelAnimationFrame() { [native code] }');
+      stealthCancelRaf.toString = function () { return 'function cancelAnimationFrame() { [native code] }'; };
+    } catch (eTs2) {}
+
+    // Prevent WebRTC STUN/host IP leaks across proxied contexts
+    try {
+      ['RTCPeerConnection', 'webkitRTCPeerConnection'].forEach(function (rtcName) {
+        var OrigRtc = window[rtcName];
+        if (typeof OrigRtc !== 'function') return;
+        var WrappedRtc = function (cfg, mediaConstraints) {
+          var safeCfg = (cfg && typeof cfg === 'object') ? Object.assign({}, cfg) : {};
+          safeCfg.iceServers = [];
+          safeCfg.iceTransportPolicy = 'relay';
+          return new OrigRtc(safeCfg, mediaConstraints);
+        };
+        WrappedRtc.prototype = OrigRtc.prototype;
+        try { Object.setPrototypeOf(WrappedRtc, OrigRtc); } catch (eProto) {}
+        nativeToStringMap.set(WrappedRtc, 'function ' + rtcName + '() { [native code] }');
+        window[rtcName] = WrappedRtc;
+      });
+    } catch (eRtc) {}
     window.cancelAnimationFrame = stealthCancelRaf;
     window.__pcOrigRaf = origRaf;
   } catch (eRaf) {}

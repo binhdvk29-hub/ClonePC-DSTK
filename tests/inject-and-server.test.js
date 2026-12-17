@@ -329,6 +329,7 @@ test('buildHeadlessLaunchArgs includes strict low-RAM V8 and Chromium flags', ()
   assert.ok(args.includes('--js-flags=--max-old-space-size=128 --max-semi-space-size=2 --optimize-for-size'));
   assert.ok(args.includes('--aggressive-cache-discard'));
   assert.ok(args.includes('--disable-webgl'));
+  assert.ok(args.includes('--force-webrtc-ip-handling-policy=disable_non_proxied_udp'));
   assert.equal(args.includes('--blink-settings=imagesEnabled=false'), false);
 
   const shellArgs = buildHeadlessLaunchArgs({
@@ -730,6 +731,7 @@ test('buildVisibleLaunchArgs launches standalone app window directly at gameUrl 
   assert.equal(directArgs.includes('--app=about:blank'), false);
   assert.ok(directArgs.includes('--disable-background-networking'));
   assert.ok(directArgs.includes('--renderer-process-limit=1'));
+  assert.ok(directArgs.includes('--force-webrtc-ip-handling-policy=disable_non_proxied_udp'));
 
   const authArgs = buildVisibleLaunchArgs({
     port: 9334,
@@ -739,6 +741,20 @@ test('buildVisibleLaunchArgs launches standalone app window directly at gameUrl 
     needsAuth: true
   });
   assert.ok(authArgs.includes('--app=about:blank'));
+});
+
+test('buildPreloadScript derives per-account jxDev, masks Function.prototype.toString, and skips stale save keys', () => {
+  const s1 = buildPreloadScript({ accountId: 'acc-1', deviceIdSeed: 'pc-shared-seed-1234' });
+  const s2 = buildPreloadScript({ accountId: 'acc-2', deviceIdSeed: 'pc-shared-seed-1234' });
+  const m1 = s1.match(/var devSeed = "([^"]+)"/);
+  const m2 = s2.match(/var devSeed = "([^"]+)"/);
+  assert.ok(m1 && m2);
+  assert.notEqual(m1[1], m2[1]);
+  assert.notEqual(m1[1], 'pc-shared-seed-1234');
+  assert.ok(s1.includes('nativeToStringMap'));
+  assert.ok(s1.includes('isStaleSaveKey'));
+  assert.ok(s1.includes('RTCPeerConnection'));
+  assert.ok(s1.includes('iceTransportPolicy'));
 });
 
 

@@ -111,6 +111,8 @@ export function buildVisibleLaunchArgs({
     '--disk-cache-size=20971520',
     '--js-flags=--max-old-space-size=192',
     '--disable-features=msEdgeFirstRunExperience,msEdgeSidebarV2,EdgeDiscoverFeed,EdgeShoppingAssist,EdgeFollow,EdgeCollections,EdgeWorkspaces,msEdgeMiniMenu,Translate,OptimizationHints,MediaRouter,CalculateNativeWinOcclusion',
+    '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+    '--enforce-webrtc-ip-enforcement',
     '--window-size=450,820',
     `--app=${needsAuth ? 'about:blank' : gameUrl}`
   );
@@ -180,6 +182,8 @@ export function buildHeadlessLaunchArgs({
     '--disable-background-timer-throttling',
     '--disable-backgrounding-occluded-windows',
     '--mute-audio',
+    '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+    '--enforce-webrtc-ip-enforcement',
     `--window-size=${headless ? '360,640' : '460,840'}`
   ];
 

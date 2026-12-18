@@ -154,11 +154,6 @@ export function createDashboardServer({ store, coordinator, shutdownToken = '', 
         const result = await coordinator.checkProxyExitIps();
         return sendJson(res, 200, result);
       }
-      if (m === 'POST' && p === '/api/intel/refresh') {
-        const result = await coordinator.refreshServerIntel();
-        broadcast('state', coordinator.getDashboardSnapshot());
-        return sendJson(res, 200, result);
-      }
       if (m === 'POST' && p === '/api/system/reset-transfer-stats') {
         const resetCount = coordinator.resetTransferStats();
         return sendJson(res, 200, { ok: true, resetCount });

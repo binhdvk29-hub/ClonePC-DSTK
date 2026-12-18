@@ -1203,3 +1203,26 @@ test('RareLoot filters generic gold, keeps DP with source, HKMP & skill rings, a
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Coordinator._handlePageBridge persists telemetry level via ConfigStore.updateAccountDailyProgress without crashing', async () => {
+  const { Coordinator } = await import('../src/core/coordinator.js');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dstk-bridge-test-'));
+  try {
+    const store = new ConfigStore(tmpDir);
+    store.load();
+    const acc = store.upsertAccount({ username: 'u_bridge', password: '123', role: 'CLONE' });
+    const coord = new Coordinator(store);
+    coord._handlePageBridge(acc.id, JSON.stringify({
+      type: 'telemetry',
+      data: { level: 55, tokens: 120, silverBells: 45 }
+    }));
+    const updated = store.getAccount(acc.id);
+    assert.equal(updated.dailyProgress.lastLevel, 55);
+    const snap = coord.getDashboardSnapshot();
+    const row = snap.accounts.find((a) => a.id === acc.id);
+    assert.equal(row.runtime.lvl, 55);
+    assert.equal(row.runtime.tokens, 120);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

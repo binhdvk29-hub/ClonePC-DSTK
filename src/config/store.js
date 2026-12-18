@@ -133,6 +133,7 @@ export function defaultAutoConfig(role = 'CLONE') {
     autoBuyKnbQty: 0,
     autoRewards: true,
     farmAutoByLevel: true,
+    farmSmartMap: false,
     farmZone: 0,
     farmAlt: 0,
     mainSkillName: '',
@@ -220,6 +221,7 @@ export function compactFarmPreset() {
     autoBuyKnbQty: 0,
     autoRewards: true,
     farmAutoByLevel: true,
+    farmSmartMap: false,
     farmZone: 0,
     farmAlt: 0,
     mainSkillName: '',
@@ -434,6 +436,11 @@ export function normalizeAccount(raw = {}, existing = null) {
   mergedAuto.autoApplyGamePrefs = mergedAuto.autoApplyGamePrefs !== false;
   mergedAuto.autoSellJunk = false;
   mergedAuto.autoSellTown = false;
+  mergedAuto.farmSmartMap = Boolean(mergedAuto.farmSmartMap || mergedAuto.farmMap === '__SMART__');
+  if (mergedAuto.farmSmartMap) {
+    mergedAuto.farmAutoByLevel = false;
+    mergedAuto.farmMap = '__SMART__';
+  }
   mergedAuto.evChristmasShopItems = Array.isArray(mergedAuto.evChristmasShopItems)
     ? [...new Set(mergedAuto.evChristmasShopItems.map((x) => String(x || '').trim()).filter(Boolean))]
     : [];

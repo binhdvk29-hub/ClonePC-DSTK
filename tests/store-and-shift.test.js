@@ -1260,3 +1260,15 @@ test('Smart Farm Map (__SMART__): ConfigStore normalization, UI option, and comp
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Christmas Gold/Silver Bell exchange & Tree contribution use valid game API payloads and gate', () => {
+  const patcherJs = fs.readFileSync(path.join(process.cwd(), 'src', 'inject', 'game-patcher.js'), 'utf8');
+  assert.ok(patcherJs.includes('localRewardAction("/api/reward-wallet/event", { slot: m0, item: idx })'));
+  assert.ok(!patcherJs.includes('localRewardAction("/api/reward-wallet/event", { index: idx })'));
+  assert.ok(patcherJs.includes('bridge.runAction({ action: "contribute", amount: amt }'));
+
+  const tplJs = fs.readFileSync(path.join(process.cwd(), 'src', 'inject', 'autopilot-template.js'), 'utf8');
+  assert.ok(tplJs.includes('ap.evChristmasTreeHonor'));
+  assert.ok(tplJs.includes('ap.evChristmasContribute'));
+  assert.ok(tplJs.includes('Array.isArray(ap.evChristmasShopItems) && ap.evChristmasShopItems.length > 0'));
+});

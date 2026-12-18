@@ -1229,6 +1229,21 @@ export class ConfigStore {
     return acc.dailyProgress;
   }
 
+  updateAccountDailyProgress(accId, patch = {}) {
+    const acc = this.getAccount(accId);
+    if (!acc || !patch || typeof patch !== 'object') return false;
+    const dp = this._ensureDailyProgress(acc);
+    let changed = false;
+    for (const [k, v] of Object.entries(patch)) {
+      if (v !== undefined && dp[k] !== v) {
+        dp[k] = v;
+        changed = true;
+      }
+    }
+    if (changed) this.save();
+    return changed;
+  }
+
   markAccountFarmDone(accId, vnDate) {
     const acc = this.getAccount(accId);
     if (!acc) return false;

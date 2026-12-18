@@ -739,7 +739,7 @@ export class BrowserPoolManager {
         await page.send('Runtime.addBinding', { name: '__pcBridgeEmit' });
         page.onCdp('Runtime.bindingCalled', (params) => {
           if (params.name === '__pcBridgeEmit') {
-            onBridgeMessage(params.payload);
+            try { onBridgeMessage(params.payload); } catch {}
           }
         });
       }

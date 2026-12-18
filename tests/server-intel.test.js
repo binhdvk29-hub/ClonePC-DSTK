@@ -75,3 +75,39 @@ test('ServerIntelTracker builds actionable conclusions and B3 sect/map benchmark
   assert.equal(snap.dropPulse.last1hTotal, 2);
   assert.ok(snap.conclusions.some((c) => c.level === 'danger' && c.title.includes('equipmentSourcePaused')));
 });
+
+test('Coordinator._handlePageBridge persists telemetry level via ConfigStore.updateAccountDailyProgress without crashing', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { ConfigStore } = await import('../src/config/store.js');
+  const { Coordinator } = await import('../src/core/coordinator.js');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dstk-bridge-test-'));
+  try {
+    const store = new ConfigStore(tmpDir);
+    store.load();
+    const acc = store.upsertAccount({ username: 'u_bridge', password: '123', role: 'CLONE' });
+    const coord = new Coordinator(store);
+    coord._handlePageBridge(acc.id, JSON.stringify({
+      type: 'telemetry',
+      data: {
+        level: 55,
+        tokens: 120,
+        silverBells: 45,
+        chatOnline: 99,
+        chatBatch: [{ id: 1001, sys: true, text: 'Nhặt được Mảnh HKMP Áo' }]
+      }
+    }));
+    const updated = store.getAccount(acc.id);
+    assert.equal(updated.dailyProgress.lastLevel, 55);
+    const snap = coord.getDashboardSnapshot();
+    const row = snap.accounts.find((a) => a.id === acc.id);
+    assert.equal(row.runtime.lvl, 55);
+    assert.equal(row.runtime.tokens, 120);
+    assert.equal(snap.intel.onlineCount, 99);
+    assert.equal(snap.intel.dropPulse.last1hTotal, 1);
+    if (coord._intelTimer) clearInterval(coord._intelTimer);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

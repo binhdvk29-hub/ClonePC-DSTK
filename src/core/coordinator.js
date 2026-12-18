@@ -927,6 +927,7 @@ export class Coordinator extends EventEmitter {
   }
 
   _handlePageBridge(accountId, rawPayload) {
+    try {
     let msg;
     try { msg = JSON.parse(rawPayload); } catch { return; }
     const rt = this._getRuntime(accountId);
@@ -1082,6 +1083,9 @@ export class Coordinator extends EventEmitter {
       this._updateTowerSpeedTracker(accountId, rt, msg.data);
     }
     this._emitState();
+    } catch (err) {
+      this._log(accountId, `⚠️ Lỗi xử lý gói dữ liệu tab: ${err?.message || err}`, 'warn');
+    }
   }
 
   _updateTowerSpeedTracker(accountId, rt, tel) {

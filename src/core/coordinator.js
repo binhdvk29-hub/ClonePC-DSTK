@@ -157,6 +157,9 @@ export class Coordinator extends EventEmitter {
         towerMeasureStartFloor: -1,
         towerLatestFloor: -1,
         towerAbsFloor: 0,
+        towerStartFloorToday: -1,
+        towerLastInTowerFloor: 0,
+        towerClearedToday: 0,
         towerTrackDate: '',
         towerLiveFpm: -1,
         towerSampleReady: false,
@@ -478,6 +481,9 @@ export class Coordinator extends EventEmitter {
     rt.towerMeasureStartFloor = -1;
     rt.towerLatestFloor = -1;
     rt.towerAbsFloor = 0;
+    rt.towerStartFloorToday = -1;
+    rt.towerLastInTowerFloor = 0;
+    rt.towerClearedToday = 0;
     rt.towerTrackDate = '';
     rt.towerLiveFpm = -1;
     rt.towerSampleReady = false;
@@ -1076,13 +1082,54 @@ export class Coordinator extends EventEmitter {
     if (!rt || !tel || typeof tel !== 'object') return;
     const { vnDate } = getVnClock();
     const now = Date.now();
+    const rawBest = (typeof tel.towerBest === 'number' && Number.isFinite(tel.towerBest) && tel.towerBest > 0)
+      ? Math.floor(tel.towerBest)
+      : 0;
+    const rawCur = (typeof tel.towerCurFloor === 'number' && Number.isFinite(tel.towerCurFloor) && tel.towerCurFloor > 0)
+      ? Math.floor(tel.towerCurFloor)
+      : 0;
+    const rawAbs = Math.max(
+      rawBest,
+      rawCur,
+      (typeof tel.towerFloor === 'number' && Number.isFinite(tel.towerFloor) && tel.towerFloor > 0)
+        ? Math.floor(tel.towerFloor)
+        : 0
+    );
+
+    const acc = this.store.getAccount(accountId);
     if (rt.towerTrackDate && rt.towerTrackDate !== vnDate) {
-      rt.towerLatestFloor = -1;
+      const nextStart = rawAbs > 0 ? rawAbs : (rt.towerAbsFloor || acc?.dailyProgress?.towerAbsFloor || 0);
+      rt.towerLatestFloor = 0;
+      rt.towerStartFloorToday = nextStart > 0 ? nextStart : -1;
+      rt.towerLastInTowerFloor = 0;
+      rt.towerClearedToday = 0;
       rt.towerMeasureStartAt = 0;
       rt.towerMeasureStartFloor = -1;
       rt.towerLiveFpm = -1;
       rt.towerSampleReady = false;
-      rt.lastTowerMetricPersistAt = 0;
+      rt.lastTowerMetricPersistAt = now;
+      this.store.updateAccountTowerMetrics(accountId, {
+        floorToday: 0,
+        absFloor: rawAbs > 0 ? rawAbs : null,
+        startFloorToday: rt.towerStartFloorToday >= 0 ? rt.towerStartFloorToday : null,
+        floorDate: vnDate,
+        nowMs: now
+      });
+    } else if (!rt.towerTrackDate && acc?.dailyProgress) {
+      if (acc.dailyProgress.towerFloorDate === vnDate) {
+        if (typeof acc.dailyProgress.towerStartFloorToday === 'number' && acc.dailyProgress.towerStartFloorToday >= 0) {
+          rt.towerStartFloorToday = acc.dailyProgress.towerStartFloorToday;
+        }
+        if ((acc.dailyProgress.towerFloorToday || 0) > 0) {
+          rt.towerClearedToday = acc.dailyProgress.towerFloorToday;
+          rt.towerLatestFloor = acc.dailyProgress.towerFloorToday;
+        }
+      } else {
+        const baseline = rawAbs > 0 ? rawAbs : (acc.dailyProgress.towerAbsFloor || 0);
+        rt.towerStartFloorToday = baseline > 0 ? baseline : -1;
+        rt.towerClearedToday = 0;
+        rt.towerLatestFloor = 0;
+      }
     }
     rt.towerTrackDate = vnDate;
 
@@ -1093,14 +1140,23 @@ export class Coordinator extends EventEmitter {
     const rawToday = (typeof tel.towerToday === 'number' && Number.isFinite(tel.towerToday) && tel.towerToday >= 0)
       ? Math.min(towerMax, Math.floor(tel.towerToday))
       : -1;
-    const rawAbs = (typeof tel.towerFloor === 'number' && Number.isFinite(tel.towerFloor) && tel.towerFloor > 0)
-      ? Math.floor(tel.towerFloor)
-      : -1;
     if (rawAbs > 0) {
       rt.towerAbsFloor = rawAbs;
+      if (rt.towerStartFloorToday == null || rt.towerStartFloorToday < 0) {
+        rt.towerStartFloorToday = rawAbs;
+      }
     }
 
-    const acc = this.store.getAccount(accountId);
+    if (tel.inTower && rawCur > 0) {
+      if (rt.towerLastInTowerFloor > 0 && rawCur > rt.towerLastInTowerFloor) {
+        const step = Math.min(20, rawCur - rt.towerLastInTowerFloor);
+        rt.towerClearedToday = (rt.towerClearedToday || 0) + step;
+      }
+      rt.towerLastInTowerFloor = rawCur;
+    } else if (!tel.inTower) {
+      rt.towerLastInTowerFloor = 0;
+    }
+
     // Tự chữa cờ sai đã lưu trước đó nếu server xác nhận hôm nay chưa đủ tầng
     if (serverConfirmed && rawToday >= 0 && rawToday < towerMax) {
       if (acc?.dailyProgress?.towerDoneDate === vnDate || (acc?.dailyProgress?.towerFloorToday || 0) >= towerMax) {
@@ -1109,44 +1165,54 @@ export class Coordinator extends EventEmitter {
       }
     }
 
-    const isTrulyDone = serverConfirmed
-      ? (rawToday >= towerMax)
-      : (tel.towerDone === true || (rawToday >= 0 && rawToday >= towerMax));
-
-    if (isTrulyDone) {
+    if (serverConfirmed && rawToday >= towerMax) {
       rt.towerLatestFloor = towerMax;
       this.store.updateAccountTowerMetrics(accountId, {
         floorToday: towerMax,
         absFloor: rawAbs > 0 ? rawAbs : null,
+        startFloorToday: rt.towerStartFloorToday >= 0 ? rt.towerStartFloorToday : null,
+        floorDate: vnDate,
         nowMs: now
       });
       this.store.markAccountTowerDone(accountId, vnDate);
       return;
     }
 
-    if (rawToday >= 0) {
-      rt.towerLatestFloor = rawToday;
-      if (!tel.inTower && acc && acc.dailyProgress?.towerFloorToday !== rawToday &&
-          (!rt.lastTowerMetricPersistAt || (now - rt.lastTowerMetricPersistAt) >= 30_000)) {
-        rt.lastTowerMetricPersistAt = now;
-        this.store.updateAccountTowerMetrics(accountId, {
-          floorToday: rawToday,
-          absFloor: rawAbs > 0 ? rawAbs : null,
-          nowMs: now
-        });
-      }
+    const deltaFromStart = (rawAbs > 0 && rt.towerStartFloorToday >= 0)
+      ? Math.max(0, rawAbs - rt.towerStartFloorToday)
+      : 0;
+    const effectiveToday = (serverConfirmed && rawToday >= 0)
+      ? rawToday
+      : Math.max(rt.towerClearedToday || 0, deltaFromStart);
+
+    rt.towerLatestFloor = effectiveToday;
+    const needPersistImmediate =
+      (rawAbs > 0 && acc?.dailyProgress?.towerAbsFloor !== rawAbs) ||
+      (acc?.dailyProgress?.towerFloorDate !== vnDate) ||
+      (acc?.dailyProgress?.towerFloorToday !== effectiveToday);
+    if (needPersistImmediate && (!tel.inTower || !rt.lastTowerMetricPersistAt || (now - rt.lastTowerMetricPersistAt) >= 10_000 || effectiveToday > (acc?.dailyProgress?.towerFloorToday || 0))) {
+      rt.lastTowerMetricPersistAt = now;
+      this.store.updateAccountTowerMetrics(accountId, {
+        floorToday: effectiveToday,
+        absFloor: rawAbs > 0 ? rawAbs : null,
+        startFloorToday: rt.towerStartFloorToday >= 0 ? rt.towerStartFloorToday : null,
+        floorDate: vnDate,
+        nowMs: now
+      });
     }
 
-    if (!tel.inTower || rawToday < 0) return;
+    if (!tel.inTower) return;
 
-    if (!rt.towerMeasureStartAt || rawToday < rt.towerMeasureStartFloor) {
+    if (!rt.towerMeasureStartAt || effectiveToday < rt.towerMeasureStartFloor) {
       rt.towerMeasureStartAt = now;
-      rt.towerMeasureStartFloor = rawToday;
+      rt.towerMeasureStartFloor = effectiveToday;
       rt.towerLiveFpm = -1;
       rt.towerSampleReady = false;
       this.store.updateAccountTowerMetrics(accountId, {
-        floorToday: rawToday,
+        floorToday: effectiveToday,
         absFloor: rawAbs > 0 ? rawAbs : null,
+        startFloorToday: rt.towerStartFloorToday >= 0 ? rt.towerStartFloorToday : null,
+        floorDate: vnDate,
         nowMs: now
       });
       return;
@@ -1154,7 +1220,7 @@ export class Coordinator extends EventEmitter {
 
     const elapsedMs = now - rt.towerMeasureStartAt;
     if (elapsedMs >= TOWER_SAMPLE_MS) {
-      const gained = Math.max(0, rawToday - Math.max(0, rt.towerMeasureStartFloor));
+      const gained = Math.max(0, effectiveToday - Math.max(0, rt.towerMeasureStartFloor));
       const fpm = Math.min(120, Math.round((gained / (elapsedMs / 60_000)) * 100) / 100);
       rt.towerLiveFpm = fpm;
       rt.towerSampleReady = true;
@@ -1163,18 +1229,13 @@ export class Coordinator extends EventEmitter {
         this.store.updateAccountTowerMetrics(accountId, {
           speedFpm: fpm,
           speedDate: vnDate,
-          floorToday: rawToday,
+          floorToday: effectiveToday,
           absFloor: rawAbs > 0 ? rawAbs : null,
+          startFloorToday: rt.towerStartFloorToday >= 0 ? rt.towerStartFloorToday : null,
+          floorDate: vnDate,
           nowMs: now
         });
       }
-    } else if (!rt.lastTowerMetricPersistAt || (now - rt.lastTowerMetricPersistAt) >= 60_000) {
-      rt.lastTowerMetricPersistAt = now;
-      this.store.updateAccountTowerMetrics(accountId, {
-        floorToday: rawToday,
-        absFloor: rawAbs > 0 ? rawAbs : null,
-        nowMs: now
-      });
     }
   }
 
@@ -2786,6 +2847,7 @@ export class Coordinator extends EventEmitter {
           towerLiveFpm: rt.towerLiveFpm,
           towerLatestFloor: rt.towerLatestFloor,
           towerAbsFloor: rt.towerAbsFloor || 0,
+          towerStartFloorToday: typeof rt.towerStartFloorToday === 'number' ? rt.towerStartFloorToday : -1,
           towerSampleReady: Boolean(rt.towerSampleReady),
           heapMb: rt.heapMb,
           startedAt: rt.startedAt,

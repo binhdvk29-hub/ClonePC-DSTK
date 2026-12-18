@@ -494,7 +494,11 @@ export function normalizeAccount(raw = {}, existing = null) {
       towerSpeedDate: String(raw.dailyProgress?.towerSpeedDate ?? existing?.dailyProgress?.towerSpeedDate ?? ''),
       towerFirstMeasureAt: Math.max(0, Number(raw.dailyProgress?.towerFirstMeasureAt ?? existing?.dailyProgress?.towerFirstMeasureAt ?? 0) || 0),
       towerSpeedSamples: Math.max(0, Math.floor(Number(raw.dailyProgress?.towerSpeedSamples ?? existing?.dailyProgress?.towerSpeedSamples ?? 0) || 0)),
-      towerFloorToday: Math.max(0, Math.min(1000, Math.floor(Number(raw.dailyProgress?.towerFloorToday ?? existing?.dailyProgress?.towerFloorToday ?? 0) || 0))),
+      towerFloorToday: Math.max(0, Math.floor(Number(raw.dailyProgress?.towerFloorToday ?? existing?.dailyProgress?.towerFloorToday ?? 0) || 0)),
+      towerFloorDate: String(raw.dailyProgress?.towerFloorDate ?? existing?.dailyProgress?.towerFloorDate ?? ''),
+      towerStartFloorToday: Number.isFinite(Number(raw.dailyProgress?.towerStartFloorToday ?? existing?.dailyProgress?.towerStartFloorToday))
+        ? Math.floor(Number(raw.dailyProgress?.towerStartFloorToday ?? existing?.dailyProgress?.towerStartFloorToday))
+        : -1,
       towerAbsFloor: Math.max(0, Math.floor(Number(raw.dailyProgress?.towerAbsFloor ?? existing?.dailyProgress?.towerAbsFloor ?? 0) || 0)),
       lastUyThacAt: Math.max(0, Number(raw.dailyProgress?.lastUyThacAt ?? existing?.dailyProgress?.lastUyThacAt ?? 0) || 0),
       bossAvgSec: Math.max(0, Number(raw.dailyProgress?.bossAvgSec ?? existing?.dailyProgress?.bossAvgSec ?? 0) || 0),
@@ -1220,6 +1224,8 @@ export class ConfigStore {
         towerFirstMeasureAt: 0,
         towerSpeedSamples: 0,
         towerFloorToday: 0,
+        towerFloorDate: '',
+        towerStartFloorToday: -1,
         towerAbsFloor: 0,
         lastUyThacAt: 0,
         bossHkSlotsDone: [],
@@ -1304,7 +1310,7 @@ export class ConfigStore {
       changed = true;
     }
     if (typeof floorToday === 'number' && Number.isFinite(floorToday) && floorToday >= 0) {
-      const nextFloor = Math.min(1000, Math.floor(floorToday));
+      const nextFloor = Math.floor(floorToday);
       if (dp.towerFloorToday !== nextFloor) {
         dp.towerFloorToday = nextFloor;
         changed = true;
@@ -1330,7 +1336,7 @@ export class ConfigStore {
     return true;
   }
 
-  updateAccountTowerMetrics(accId, { speedFpm = null, speedDate = '', floorToday = null, absFloor = null, nowMs = Date.now() } = {}) {
+  updateAccountTowerMetrics(accId, { speedFpm = null, speedDate = '', floorToday = null, absFloor = null, startFloorToday = null, floorDate = '', nowMs = Date.now() } = {}) {
     const acc = this.getAccount(accId);
     if (!acc) return false;
     const dp = this._ensureDailyProgress(acc);
@@ -1359,9 +1365,20 @@ export class ConfigStore {
       }
     }
     if (typeof floorToday === 'number' && Number.isFinite(floorToday) && floorToday >= 0) {
-      const nextFloor = Math.min(1000, Math.floor(floorToday));
+      const nextFloor = Math.floor(floorToday);
       if (nextFloor !== dp.towerFloorToday) {
         dp.towerFloorToday = nextFloor;
+        changed = true;
+      }
+    }
+    if (floorDate && dp.towerFloorDate !== String(floorDate)) {
+      dp.towerFloorDate = String(floorDate);
+      changed = true;
+    }
+    if (typeof startFloorToday === 'number' && Number.isFinite(startFloorToday) && startFloorToday >= 0) {
+      const nextStart = Math.floor(startFloorToday);
+      if (nextStart !== dp.towerStartFloorToday) {
+        dp.towerStartFloorToday = nextStart;
         changed = true;
       }
     }
@@ -1569,11 +1586,15 @@ export class ConfigStore {
         acc.stats.runSecondsToday = 0;
       }
       const dp = acc.dailyProgress || {};
+      const keepAbsFloor = Math.max(0, Math.floor(Number(dp.towerAbsFloor || 0) || 0));
       acc.dailyProgress = {
         ...dp,
         farmDoneDate: '',
         towerDoneDate: '',
         towerFloorToday: 0,
+        towerFloorDate: d,
+        towerStartFloorToday: keepAbsFloor > 0 ? keepAbsFloor : -1,
+        towerAbsFloor: keepAbsFloor,
         bossHkSlotsDone: [],
         bossHkKillsDate: d,
         bossHkKillsToday: 0,
@@ -1615,6 +1636,8 @@ export class ConfigStore {
         towerFirstMeasureAt: keepFirstMeasureAt,
         towerSpeedSamples: keepSamples,
         towerFloorToday: 0,
+        towerFloorDate: '',
+        towerStartFloorToday: keepAbsFloor > 0 ? keepAbsFloor : -1,
         towerAbsFloor: keepAbsFloor,
         lastUyThacAt: keepUyThacAt,
         bossAvgSec: keepBossAvg,

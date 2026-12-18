@@ -1272,3 +1272,50 @@ test('Christmas Gold/Silver Bell exchange & Tree contribution use valid game API
   assert.ok(tplJs.includes('ap.evChristmasContribute'));
   assert.ok(tplJs.includes('Array.isArray(ap.evChristmasShopItems) && ap.evChristmasShopItems.length > 0'));
 });
+
+test('Tower real floor (towerBest/towerCurFloor) & daily floor counter reset at midnight while preserving towerAbsFloor', async () => {
+  const { Coordinator } = await import('../src/core/coordinator.js');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dstk-tower-real-'));
+  try {
+    const store = new ConfigStore(tmpDir);
+    store.load();
+    const acc = store.upsertAccount({ username: 'u_tower', password: '123', role: 'CLONE' });
+    const coord = new Coordinator(store);
+
+    // 1. First telemetry outside tower sets real floor = 120, today = 0
+    coord._handlePageBridge(acc.id, JSON.stringify({
+      type: 'telemetry',
+      data: { inTower: false, towerBest: 120, towerCurFloor: 0, towerFloor: 120 }
+    }));
+    let saved = store.getAccount(acc.id);
+    assert.equal(saved.dailyProgress.towerAbsFloor, 120);
+    assert.equal(saved.dailyProgress.towerStartFloorToday, 120);
+    assert.equal(saved.dailyProgress.towerFloorToday, 0);
+
+    // 2. Climbing inside tower from 120 -> 125 updates real floor to 125 and today = +5
+    coord._handlePageBridge(acc.id, JSON.stringify({
+      type: 'telemetry',
+      data: { inTower: true, towerBest: 125, towerCurFloor: 125, towerFloor: 125 }
+    }));
+    saved = store.getAccount(acc.id);
+    assert.equal(saved.dailyProgress.towerAbsFloor, 125);
+    assert.equal(saved.dailyProgress.towerFloorToday, 5);
+
+    const snap = coord.getDashboardSnapshot();
+    const row = snap.accounts.find((a) => a.id === acc.id);
+    assert.equal(row.runtime.towerAbsFloor, 125);
+    assert.equal(row.runtime.towerLatestFloor, 5);
+
+    // 3. Midnight rollover resets today = 0, keeps towerAbsFloor = 125 and sets start baseline = 125
+    assert.equal(store.rolloverDailyStatsIfNeeded('2099-01-02'), true);
+    const rolled = store.getAccount(acc.id);
+    assert.equal(rolled.dailyProgress.towerFloorToday, 0);
+    assert.equal(rolled.dailyProgress.towerAbsFloor, 125);
+    assert.equal(rolled.dailyProgress.towerStartFloorToday, 125);
+
+    const patcherJs = fs.readFileSync(path.join(process.cwd(), 'src', 'inject', 'game-patcher.js'), 'utf8');
+    assert.ok(patcherJs.includes('towerBest:') && patcherJs.includes('towerCurFloor:'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

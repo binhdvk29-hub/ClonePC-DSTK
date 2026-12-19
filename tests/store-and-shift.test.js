@@ -1340,7 +1340,7 @@ test('Da Tau 30m stuck auto-finish, flexible LDT buy/use (0=max), dual-login gua
     const patcherJs = fs.readFileSync(path.join(process.cwd(), 'src', 'inject', 'game-patcher.js'), 'utf8');
     assert.ok(patcherJs.includes('const ldtCap = 100;'));
     assert.ok(patcherJs.includes('dthtCount:') && patcherJs.includes('dtFinishUsed:') && patcherJs.includes('dtTaskSig:'));
-    assert.ok(patcherJs.includes('useDaTauFinishToken: function'));
+    assert.ok(patcherJs.includes('useDaTauFinishToken: async function'));
 
     const tplJs = fs.readFileSync(path.join(process.cwd(), 'src', 'inject', 'autopilot-template.js'), 'utf8');
     assert.ok(tplJs.includes('autoFinishStuckDt') && tplJs.includes('30 * 60 * 1000') && tplJs.includes('useDaTauFinishToken'));
@@ -1410,4 +1410,17 @@ test('Scheduled Da Tau enforces mutual exclusion with doQuestHelper and UI uses 
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('KTC LBDT buy respects kx:1, eliminates false buy success, awaits dtht finish, and checks event exchange result', () => {
+  const patcherJs = fs.readFileSync(path.join(process.cwd(), 'src', 'inject', 'game-patcher.js'), 'utf8');
+  assert.ok(patcherJs.includes('typeof entry.kx === "number" && entry.kx > 0'));
+  assert.ok(patcherJs.includes('if (!res || res === false || res === 0) return { ok: false, reason: "rejected", n: 0 };'));
+  assert.ok(patcherJs.includes('Math.max(afterLdt - prevLdt, afterMua - prevMua, 0)'));
+  assert.ok(patcherJs.includes('useDaTauFinishToken: async function'));
+  assert.ok(patcherJs.includes('return { ok: Boolean(r) };'));
+
+  const tplJs = fs.readFileSync(path.join(process.cwd(), 'src', 'inject', 'autopilot-template.js'), 'utf8');
+  assert.ok(tplJs.includes('lastLdtBuyAt') && tplJs.includes('lastLdtUseAt'));
+  assert.ok(tplJs.includes("actions.buyKtcItem('ldt', 1)"));
 });

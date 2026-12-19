@@ -332,7 +332,7 @@ test('buildHeadlessLaunchArgs includes strict low-RAM V8 and Chromium flags', ()
   assert.ok(args.includes('--force-webrtc-ip-handling-policy=disable_non_proxied_udp'));
   assert.ok(args.includes('--disable-component-update'));
   assert.ok(args.includes('--edge-skip-compat-layer-relaunch'));
-  assert.ok(args.includes('--simulate-outdated-no-au=Tue, 31 Dec 2099 23:59:59 GMT'));
+  assert.ok(!args.includes('--simulate-outdated-no-au=Tue, 31 Dec 2099 23:59:59 GMT'));
   assert.equal(args.includes('--blink-settings=imagesEnabled=false'), false);
 
   const shellArgs = buildHeadlessLaunchArgs({
@@ -739,7 +739,7 @@ test('buildVisibleLaunchArgs launches standalone app window directly at gameUrl 
   assert.ok(directArgs.includes('--lang=vi'));
   assert.ok(directArgs.includes('--disable-component-update'));
   assert.ok(directArgs.includes('--edge-skip-compat-layer-relaunch'));
-  assert.ok(directArgs.includes('--simulate-outdated-no-au=Tue, 31 Dec 2099 23:59:59 GMT'));
+  assert.ok(!directArgs.includes('--simulate-outdated-no-au=Tue, 31 Dec 2099 23:59:59 GMT'));
 
   const authArgs = buildVisibleLaunchArgs({
     port: 9334,

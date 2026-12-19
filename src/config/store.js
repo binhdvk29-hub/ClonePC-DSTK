@@ -123,6 +123,8 @@ export function defaultAutoConfig(role = 'CLONE') {
     characterSlot: 0,
     doDailyGifts: true,
     doQuestHelper: true,
+    daTauScheduleEnabled: false,
+    daTauScheduleTime: '08:00',
     doDungeon: true,
     doWeeklyBoss: false,
     doWorldBossHk: true,
@@ -213,6 +215,8 @@ export function compactFarmPreset() {
     characterSlot: 0,
     doDailyGifts: true,
     doQuestHelper: true,
+    daTauScheduleEnabled: false,
+    daTauScheduleTime: '08:00',
     doDungeon: true,
     doWeeklyBoss: false,
     doWorldBossHk: true,
@@ -443,6 +447,13 @@ export function normalizeAccount(raw = {}, existing = null) {
   mergedAuto.useQtyLdt = Math.max(0, Math.min(100, Math.floor(Number(mergedAuto.useQtyLdt) || 0)));
   mergedAuto.buyQtyLdt = Math.max(0, Math.min(100, Math.floor(Number(mergedAuto.buyQtyLdt ?? 1) || 0)));
   mergedAuto.autoFinishStuckDt = Boolean(mergedAuto.autoFinishStuckDt);
+  mergedAuto.daTauScheduleEnabled = Boolean(mergedAuto.daTauScheduleEnabled);
+  const dtTimeStr = String(mergedAuto.daTauScheduleTime || '08:00').trim();
+  mergedAuto.daTauScheduleTime = /^([01]\d|2[0-3]):([0-5]\d)$/.test(dtTimeStr) ? dtTimeStr : '08:00';
+  if (mergedAuto.daTauScheduleEnabled) {
+    mergedAuto.doQuestHelper = false;
+    mergedAuto.dt = false;
+  }
   mergedAuto.farmSmartMap = Boolean(mergedAuto.farmSmartMap || mergedAuto.farmMap === '__SMART__');
   if (mergedAuto.farmSmartMap) {
     mergedAuto.farmAutoByLevel = false;

@@ -189,7 +189,6 @@ export function buildVisibleLaunchArgs({
     '--disable-component-update',
     '--edge-skip-compat-layer-relaunch',
     '--no-service-autorun',
-    '--simulate-outdated-no-au=Tue, 31 Dec 2099 23:59:59 GMT',
     '--disable-default-apps',
     '--disable-domain-reliability',
     '--disable-client-side-phishing-detection',
@@ -208,10 +207,7 @@ export function buildVisibleLaunchArgs({
     `--app=${needsAuth ? 'about:blank' : gameUrl}`
   );
   if (proxyGroup?.proxyUrl) {
-    args.push(
-      `--proxy-server=${proxyGroup.proxyUrl}`,
-      '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1'
-    );
+    args.push(`--proxy-server=${proxyGroup.proxyUrl}`);
   }
   return args;
 }
@@ -275,7 +271,6 @@ export function buildHeadlessLaunchArgs({
     '--disable-component-update',
     '--edge-skip-compat-layer-relaunch',
     '--no-service-autorun',
-    '--simulate-outdated-no-au=Tue, 31 Dec 2099 23:59:59 GMT',
     '--disable-default-apps',
     '--disable-popup-blocking',
     '--disable-renderer-backgrounding',

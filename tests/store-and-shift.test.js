@@ -1349,10 +1349,12 @@ test('Da Tau 30m stuck auto-finish, flexible LDT buy/use (0=max), dual-login gua
     const hArgs = buildHeadlessLaunchArgs({ port: 9222, userDataDir: 'tmp', hasProxy: true });
     assert.ok(hArgs.includes('--disable-blink-features=AutomationControlled'));
     assert.ok(hArgs.some((a) => a.startsWith('--host-resolver-rules=')));
+    assert.ok(!hArgs.some((a) => a.includes('simulate-outdated-no-au')));
 
     const vArgs = buildVisibleLaunchArgs({ port: 9223, userDataDir: 'tmp', gameUrl: 'https://volamidle.vn/', proxyGroup: { proxyUrl: 'socks5://127.0.0.1:1080' } });
     assert.ok(vArgs.includes('--disable-blink-features=AutomationControlled'));
-    assert.ok(vArgs.some((a) => a.startsWith('--host-resolver-rules=')));
+    assert.ok(!vArgs.some((a) => a.includes('simulate-outdated-no-au')));
+    assert.ok(!vArgs.some((a) => a.startsWith('--host-resolver-rules=')));
 
     const preload = buildPreloadScript({ tabIndex: 0, accountId: 'u_dt' });
     assert.ok(preload.includes("'webdriver'") && preload.includes('vi-VN'));
@@ -1379,6 +1381,32 @@ test('MAX_ACCOUNTS_PER_IP is 2 and pickDeviceProfile returns deterministic speci
 
     const preload = buildPreloadScript({ tabIndex: 0, accountId: 'acc-alpha' });
     assert.ok(preload.includes('userAgentData') && preload.includes(p1.model) && preload.includes(p1.webglRenderer));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Scheduled Da Tau enforces mutual exclusion with doQuestHelper and UI uses LBDT label', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dstk-dt-sched-'));
+  try {
+    const store = new ConfigStore(tmpDir);
+    store.load();
+    const acc = store.upsertAccount({
+      username: 'u_sched',
+      password: '123',
+      role: 'CLONE',
+      autoConfig: { doQuestHelper: true, daTauScheduleEnabled: true, daTauScheduleTime: '21:30' }
+    });
+    assert.equal(acc.autoConfig.daTauScheduleEnabled, true);
+    assert.equal(acc.autoConfig.daTauScheduleTime, '21:30');
+    assert.equal(acc.autoConfig.doQuestHelper, false);
+
+    const uiJs = fs.readFileSync(path.join(process.cwd(), 'src', 'ui', 'app.js'), 'utf8');
+    assert.ok(uiJs.includes('Dùng LBDT:') && !uiJs.includes('Dùng LĐT:'));
+    assert.ok(uiJs.includes('id="aDtSched"') && uiJs.includes('id="aDtSchedTime"'));
+
+    const tplJs = fs.readFileSync(path.join(process.cwd(), 'src', 'inject', 'autopilot-template.js'), 'utf8');
+    assert.ok(tplJs.includes('function isDaTauActiveNow'));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

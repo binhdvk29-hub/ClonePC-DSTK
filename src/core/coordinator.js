@@ -92,6 +92,7 @@ export class Coordinator extends EventEmitter {
     this._lastKickAlertAt = new Map();
     this._launchGen = 0;
     this._visibleProcs = new Set();
+    this._openingVisibleIds = new Set();
     this._tabCounter = 0;
   }
 
@@ -693,123 +694,141 @@ export class Coordinator extends EventEmitter {
     if (!acc) throw new Error('Không tìm thấy tài khoản');
     const rt = this._getRuntime(accountId);
 
-    const wasRunning = Boolean(rt.page && ['LOGGING_IN', 'RUNNING', 'TRANSFERRING'].includes(rt.status));
-    const prevEffectiveGroupId = rt.effectiveProxyGroupId || '';
-    let cookies = [];
-    let sessionStorageSnapshot = null;
-
-    // Bump launchGen & immediately pause polling/watchdog before tearing down headless CDP page
-    rt.launchGen = (rt.launchGen || 0) + 1;
-    rt.status = 'PAUSED_VISIBLE';
-    rt.phase = 'VISIBLE_INSPECT';
-    rt.error = '';
-
-    // Capture live cookies & sessionStorage before pausing headless so visible window enters straight into game!
-    if (rt.page) {
-      try {
-        const cRes = await rt.page.send('Network.getAllCookies').catch(() => null);
-        if (Array.isArray(cRes?.cookies)) cookies = cRes.cookies;
-      } catch {}
-      try {
-        sessionStorageSnapshot = await rt.page.evaluate(
-          '(function(){var o={};try{for(var i=0;i<sessionStorage.length;i++){var k=sessionStorage.key(i);if(k)o[k]=sessionStorage.getItem(k);}}catch(e){}return o;})()',
-          true,
-          8000
-        ).catch(() => null);
-      } catch {}
-      await this.stopAccount(accountId, { gracefulLogout: false, preserveVisiblePaused: true });
-    }
-    rt.status = 'PAUSED_VISIBLE';
-    rt.phase = 'VISIBLE_INSPECT';
-    rt.error = '';
-
-    const settings = this.store.getSettings();
-    const topo = this._getEffectiveTopology();
-    const effAcc = topo.accounts.find((a) => a.id === accountId) || acc;
-    const chosenGroupId = (prevEffectiveGroupId && topo.proxyGroups.some((g) => g.id === prevEffectiveGroupId))
-      ? prevEffectiveGroupId
-      : effAcc.proxyGroupId;
-    const rawPersistedVisible = this.store.listProxyGroups().find((g) => g.id === chosenGroupId);
-    if (rawPersistedVisible?.type === 'proxy') {
-      await this.socksBridge.ensureBridge(rawPersistedVisible).catch(() => {});
-    }
-    const proxyGroup = (rawPersistedVisible?.type === 'proxy'
-      ? this.socksBridge.getEffectiveProxyGroup(rawPersistedVisible)
-      : topo.proxyGroups.find((g) => g.id === chosenGroupId)) || null;
-    rt.effectiveProxyGroupId = proxyGroup?.id || 'direct';
-    this._emitState();
-    const rawSnap = this.store.loadSessionSnapshot(accountId);
-    let snap = rawSnap;
-    if (rawSnap && rawSnap.localStorage && typeof rawSnap.localStorage.jxidle_ui === 'string') {
-      try {
-        const clonedSnap = JSON.parse(JSON.stringify(rawSnap));
-        const uiObj = JSON.parse(clonedSnap.localStorage.jxidle_ui);
-        if (uiObj && typeof uiObj === 'object') {
-          uiObj.black = false;
-          clonedSnap.localStorage.jxidle_ui = JSON.stringify(uiObj);
-          snap = clonedSnap;
-        }
-      } catch {}
+    if (this._openingVisibleIds.has(accountId)) return;
+    if (rt.status === 'PAUSED_VISIBLE' && rt.visibleHandle) {
+      this._log(accountId, 'Cửa sổ Xem đang mở sẵn — không mở trùng để tránh kẹt 2 phiên đăng nhập.', 'warn');
+      return;
     }
 
-    const visibleAutoConfig = { ...(acc.autoConfig || {}), treoMayToiManHinh: false };
-    const autoInjectScript = buildAutoPilotInjectScript({
-      tabIndex: 0,
-      autoConfig: visibleAutoConfig,
-      immediate: true
-    });
+    this._openingVisibleIds.add(accountId);
+    let wasRunning = false;
+    try {
+      wasRunning = Boolean(rt.page && ['LOGGING_IN', 'RUNNING', 'TRANSFERRING'].includes(rt.status));
+      const prevEffectiveGroupId = rt.effectiveProxyGroupId || '';
+      let cookies = [];
+      let sessionStorageSnapshot = null;
 
-    const proc = await this.pool.launchVisibleWindow({
-      accountId,
-      tabIndex: 0,
-      gameUrl: settings.gameUrl,
-      proxyGroup,
-      sessionSnapshot: snap,
-      sessionStorageSnapshot,
-      cookies,
-      credentials: {
-        username: acc.username,
-        password: acc.password,
-        charName: acc.charName,
-        preferredServer: acc.autoConfig?.preferredServer || ''
-      },
-      autoInjectScript,
-      onBridgePayload: (payload) => this._handlePageBridge(accountId, payload),
-      onAutoInstalled: () => {
-        rt.autoInstalled = true;
-        this._log(accountId, '🤖 AutoPilot đang trực tiếp điều khiển trong cửa sổ Xem (bạn chạm chuột/phím sẽ tự nhường tay)');
-        this._emitState();
-      },
-      onStorageSnapshot: (latestSnap) => {
-        if (latestSnap && Object.keys(latestSnap).length > 0) {
-          this.store.saveSessionSnapshot(accountId, latestSnap);
-        }
-      },
-      onLog: (msg, level) => this._log(accountId, msg, level)
-    });
-    rt.visibleHandle = proc._visibleHandle || null;
-    this._visibleProcs.add(proc);
-    this._log(accountId, 'Đã mở cửa sổ Xem trực tiếp — AutoPilot vẫn đang điều khiển & đồng bộ trạng thái realtime');
+      // Bump launchGen & immediately pause polling/watchdog before tearing down headless CDP page
+      rt.launchGen = (rt.launchGen || 0) + 1;
+      rt.status = 'PAUSED_VISIBLE';
+      rt.phase = 'VISIBLE_INSPECT';
+      rt.error = '';
 
-    proc.once('exit', () => {
-      this._visibleProcs.delete(proc);
-      if (rt.visibleHandle === proc._visibleHandle) rt.visibleHandle = null;
-      if (rt.status === 'PAUSED_VISIBLE') {
-        rt.status = 'STOPPED';
-        rt.phase = 'OFFLINE';
-        if (wasRunning) {
-          this._log(accountId, 'Cửa sổ hiển thị đã đóng -> tự động chạy lại chế độ ẩn (Headless)');
-          this._emitState();
-          setTimeout(() => {
-            this.startAccount(accountId, { bypassStagger: true }).catch(() => {});
-          }, 1000);
-        } else {
-          rt.effectiveProxyGroupId = '';
-          this._log(accountId, 'Cửa sổ hiển thị đã đóng');
-          this._emitState();
-        }
+      // Capture live cookies & sessionStorage before pausing headless so visible window enters straight into game!
+      if (rt.page) {
+        try {
+          const cRes = await rt.page.send('Network.getAllCookies').catch(() => null);
+          if (Array.isArray(cRes?.cookies)) cookies = cRes.cookies;
+        } catch {}
+        try {
+          sessionStorageSnapshot = await rt.page.evaluate(
+            '(function(){var o={};try{for(var i=0;i<sessionStorage.length;i++){var k=sessionStorage.key(i);if(k)o[k]=sessionStorage.getItem(k);}}catch(e){}return o;})()',
+            true,
+            8000
+          ).catch(() => null);
+        } catch {}
+        // Navigate headless tab to about:blank first so the game WebSocket closes cleanly on server
+        try {
+          await rt.page.send('Page.navigate', { url: 'about:blank' }).catch(() => {});
+          await new Promise((r) => setTimeout(r, 200));
+        } catch {}
+        await this.stopAccount(accountId, { gracefulLogout: false, preserveVisiblePaused: true });
+        await new Promise((r) => setTimeout(r, 700));
       }
-    });
+      rt.status = 'PAUSED_VISIBLE';
+      rt.phase = 'VISIBLE_INSPECT';
+      rt.error = '';
+
+      const settings = this.store.getSettings();
+      const topo = this._getEffectiveTopology();
+      const effAcc = topo.accounts.find((a) => a.id === accountId) || acc;
+      const chosenGroupId = (prevEffectiveGroupId && topo.proxyGroups.some((g) => g.id === prevEffectiveGroupId))
+        ? prevEffectiveGroupId
+        : effAcc.proxyGroupId;
+      const rawPersistedVisible = this.store.listProxyGroups().find((g) => g.id === chosenGroupId);
+      if (rawPersistedVisible?.type === 'proxy') {
+        await this.socksBridge.ensureBridge(rawPersistedVisible).catch(() => {});
+      }
+      const proxyGroup = (rawPersistedVisible?.type === 'proxy'
+        ? this.socksBridge.getEffectiveProxyGroup(rawPersistedVisible)
+        : topo.proxyGroups.find((g) => g.id === chosenGroupId)) || null;
+      rt.effectiveProxyGroupId = proxyGroup?.id || 'direct';
+      this._emitState();
+      const rawSnap = this.store.loadSessionSnapshot(accountId);
+      let snap = rawSnap;
+      if (rawSnap && rawSnap.localStorage && typeof rawSnap.localStorage.jxidle_ui === 'string') {
+        try {
+          const clonedSnap = JSON.parse(JSON.stringify(rawSnap));
+          const uiObj = JSON.parse(clonedSnap.localStorage.jxidle_ui);
+          if (uiObj && typeof uiObj === 'object') {
+            uiObj.black = false;
+            clonedSnap.localStorage.jxidle_ui = JSON.stringify(uiObj);
+            snap = clonedSnap;
+          }
+        } catch {}
+      }
+
+      const visibleAutoConfig = { ...(acc.autoConfig || {}), treoMayToiManHinh: false };
+      const autoInjectScript = buildAutoPilotInjectScript({
+        tabIndex: 0,
+        autoConfig: visibleAutoConfig,
+        immediate: true
+      });
+
+      const proc = await this.pool.launchVisibleWindow({
+        accountId,
+        tabIndex: 0,
+        gameUrl: settings.gameUrl,
+        proxyGroup,
+        sessionSnapshot: snap,
+        sessionStorageSnapshot,
+        cookies,
+        credentials: {
+          username: acc.username,
+          password: acc.password,
+          charName: acc.charName,
+          preferredServer: acc.autoConfig?.preferredServer || ''
+        },
+        autoInjectScript,
+        onBridgePayload: (payload) => this._handlePageBridge(accountId, payload),
+        onAutoInstalled: () => {
+          rt.autoInstalled = true;
+          this._log(accountId, '🤖 AutoPilot đang trực tiếp điều khiển trong cửa sổ Xem (bạn chạm chuột/phím sẽ tự nhường tay)');
+          this._emitState();
+        },
+        onStorageSnapshot: (latestSnap) => {
+          if (latestSnap && Object.keys(latestSnap).length > 0) {
+            this.store.saveSessionSnapshot(accountId, latestSnap);
+          }
+        },
+        onLog: (msg, level) => this._log(accountId, msg, level)
+      });
+      rt.visibleHandle = proc._visibleHandle || null;
+      this._visibleProcs.add(proc);
+      this._log(accountId, 'Đã mở cửa sổ Xem trực tiếp — AutoPilot vẫn đang điều khiển & đồng bộ trạng thái realtime');
+
+      proc.once('exit', () => {
+        this._visibleProcs.delete(proc);
+        if (rt.visibleHandle === proc._visibleHandle) rt.visibleHandle = null;
+        if (rt.status === 'PAUSED_VISIBLE') {
+          rt.status = 'STOPPED';
+          rt.phase = 'OFFLINE';
+          if (wasRunning) {
+            this._log(accountId, 'Cửa sổ hiển thị đã đóng -> tự động chạy lại chế độ ẩn (Headless)');
+            this._emitState();
+            setTimeout(() => {
+              this.startAccount(accountId, { bypassStagger: true }).catch(() => {});
+            }, 1800);
+          } else {
+            rt.effectiveProxyGroupId = '';
+            this._log(accountId, 'Cửa sổ hiển thị đã đóng');
+            this._emitState();
+          }
+        }
+      });
+    } finally {
+      this._openingVisibleIds.delete(accountId);
+    }
   }
 
   _onCharNameDetected(accountId, rawName) {

@@ -1319,3 +1319,44 @@ test('Tower real floor (towerBest/towerCurFloor) & daily floor counter reset at 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Da Tau 30m stuck auto-finish, flexible LDT buy/use (0=max), dual-login guard, and proxy stealth flags', async () => {
+  const { buildHeadlessLaunchArgs, buildVisibleLaunchArgs } = await import('../src/cdp/browser-pool.js');
+  const { buildPreloadScript } = await import('../src/inject/stealth-loop.js');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dstk-dt-stealth-'));
+  try {
+    const store = new ConfigStore(tmpDir);
+    store.load();
+    const acc = store.upsertAccount({
+      username: 'u_dt',
+      password: '123',
+      role: 'CLONE',
+      autoConfig: { autoFinishStuckDt: true, useQtyLdt: 0, buyQtyLdt: 0 }
+    });
+    assert.equal(acc.autoConfig.autoFinishStuckDt, true);
+    assert.equal(acc.autoConfig.useQtyLdt, 0);
+    assert.equal(acc.autoConfig.buyQtyLdt, 0);
+
+    const patcherJs = fs.readFileSync(path.join(process.cwd(), 'src', 'inject', 'game-patcher.js'), 'utf8');
+    assert.ok(patcherJs.includes('const ldtCap = 100;'));
+    assert.ok(patcherJs.includes('dthtCount:') && patcherJs.includes('dtFinishUsed:') && patcherJs.includes('dtTaskSig:'));
+    assert.ok(patcherJs.includes('useDaTauFinishToken: function'));
+
+    const tplJs = fs.readFileSync(path.join(process.cwd(), 'src', 'inject', 'autopilot-template.js'), 'utf8');
+    assert.ok(tplJs.includes('autoFinishStuckDt') && tplJs.includes('30 * 60 * 1000') && tplJs.includes('useDaTauFinishToken'));
+    assert.ok(tplJs.includes('useQtyLdt') && tplJs.includes('buyQtyLdt'));
+
+    const hArgs = buildHeadlessLaunchArgs({ port: 9222, userDataDir: 'tmp', hasProxy: true });
+    assert.ok(hArgs.includes('--disable-blink-features=AutomationControlled'));
+    assert.ok(hArgs.some((a) => a.startsWith('--host-resolver-rules=')));
+
+    const vArgs = buildVisibleLaunchArgs({ port: 9223, userDataDir: 'tmp', gameUrl: 'https://volamidle.vn/', proxyGroup: { proxyUrl: 'socks5://127.0.0.1:1080' } });
+    assert.ok(vArgs.includes('--disable-blink-features=AutomationControlled'));
+    assert.ok(vArgs.some((a) => a.startsWith('--host-resolver-rules=')));
+
+    const preload = buildPreloadScript({ tabIndex: 0, accountId: 'u_dt' });
+    assert.ok(preload.includes("'webdriver'") && preload.includes('vi-VN'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

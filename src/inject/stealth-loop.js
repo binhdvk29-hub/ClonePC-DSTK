@@ -212,8 +212,18 @@ export function buildPreloadScript({
   } catch (eMsg) {}
 
   // 4. Keep page logically visible in headless browser & configure skip-draw flag
+  // + Mask webdriver / locale / Headless UA fingerprint for proxy stealth
   window.__PC_FORCE_SKIP_DRAW__ = ${disableCanvasRender ? 'true' : 'false'};
   window.__VLM_SKIP_DRAW__ = ${disableCanvasRender ? 'true' : 'false'};
+  try {
+    Object.defineProperty(Navigator.prototype, 'webdriver', { configurable: true, get: function () { return false; } });
+    Object.defineProperty(Navigator.prototype, 'language', { configurable: true, get: function () { return 'vi-VN'; } });
+    Object.defineProperty(Navigator.prototype, 'languages', { configurable: true, get: function () { return ['vi-VN', 'vi', 'en-US', 'en']; } });
+    if (typeof navigator !== 'undefined' && /Headless/i.test(navigator.userAgent || '')) {
+      var cleanUa = String(navigator.userAgent).replace(/Headless/gi, '');
+      Object.defineProperty(Navigator.prototype, 'userAgent', { configurable: true, get: function () { return cleanUa; } });
+    }
+  } catch (eFp) {}
   try {
     Object.defineProperty(document, 'hidden', { configurable: true, get: function () { return false; } });
     Object.defineProperty(document, 'webkitHidden', { configurable: true, get: function () { return false; } });

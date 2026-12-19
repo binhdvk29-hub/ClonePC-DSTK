@@ -178,6 +178,7 @@ export function buildVisibleLaunchArgs({
   args.push(
     '--no-first-run',
     '--no-default-browser-check',
+    '--disable-blink-features=AutomationControlled',
     '--disable-translate',
     '--lang=vi',
     '--disable-extensions',
@@ -206,7 +207,10 @@ export function buildVisibleLaunchArgs({
     `--app=${needsAuth ? 'about:blank' : gameUrl}`
   );
   if (proxyGroup?.proxyUrl) {
-    args.push(`--proxy-server=${proxyGroup.proxyUrl}`);
+    args.push(
+      `--proxy-server=${proxyGroup.proxyUrl}`,
+      '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1'
+    );
   }
   return args;
 }
@@ -254,13 +258,15 @@ export function buildHeadlessLaunchArgs({
   headless = true,
   lowRamMode = true,
   v8MaxHeapMb = 128,
-  isHeadlessShell = false
+  isHeadlessShell = false,
+  hasProxy = false
 }) {
   const args = [
     `--remote-debugging-port=${port}`,
     `--user-data-dir=${userDataDir}`,
     '--no-first-run',
     '--no-default-browser-check',
+    '--disable-blink-features=AutomationControlled',
     '--disable-extensions',
     '--disable-sync',
     '--disable-translate',
@@ -316,6 +322,10 @@ export function buildHeadlessLaunchArgs({
       '--disable-smooth-scrolling',
       '--disable-ipc-flooding-protection'
     );
+  }
+
+  if (hasProxy) {
+    args.push('--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1');
   }
 
   return args;
@@ -728,6 +738,16 @@ export class BrowserPoolManager {
         deviceScaleFactor: 1,
         mobile: true
       }).catch(() => {});
+      await page.send('Emulation.setTimezoneOverride', {
+        timezoneId: 'Asia/Ho_Chi_Minh'
+      }).catch(() => {});
+      const uaRes = await page.send('Browser.getVersion').catch(() => null);
+      if (uaRes?.userAgent && /Headless/i.test(uaRes.userAgent)) {
+        await page.send('Emulation.setUserAgentOverride', {
+          userAgent: uaRes.userAgent.replace(/Headless/gi, ''),
+          acceptLanguage: 'vi-VN,vi;q=0.9,en-US;q=0.8'
+        }).catch(() => {});
+      }
 
       if (preloadScript) {
         await page.send('Page.addScriptToEvaluateOnNewDocument', {
@@ -951,6 +971,7 @@ export class BrowserPoolManager {
         await client.send('Page.enable', {}, sessionId).catch(() => {});
         await client.send('Runtime.enable', {}, sessionId).catch(() => {});
         await client.send('Network.enable', {}, sessionId).catch(() => {});
+        await client.send('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Ho_Chi_Minh' }, sessionId).catch(() => {});
         await client.send('Runtime.addBinding', { name: '__pcBridgeEmit' }, sessionId).catch(() => {});
 
         if (typeof onBridgePayload === 'function') {
@@ -1062,6 +1083,20 @@ export class BrowserPoolManager {
               }
             } catch (eSt) {}
           });
+          // Mask webdriver + auto-resolve transient dual-login prompt when switching headless -> visible
+          try {
+            Object.defineProperty(Navigator.prototype, 'webdriver', { configurable: true, get: function () { return false; } });
+          } catch (eWd) {}
+          var __ssTry = 0;
+          var __ssTimer = setInterval(function () {
+            if (++__ssTry > 30) { clearInterval(__ssTimer); return; }
+            try {
+              var bHere = document.getElementById('ssHere');
+              if (bHere && bHere.offsetParent !== null) { bHere.click(); return; }
+              var bFc = document.getElementById('fcOk');
+              if (bFc && bFc.offsetParent !== null) { bFc.click(); return; }
+            } catch (eSs) {}
+          }, 500);
         }catch(e){}})();`;
         await client.send('Page.addScriptToEvaluateOnNewDocument', { source: bridgePreload }, sessionId).catch(() => {});
 

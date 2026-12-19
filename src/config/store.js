@@ -128,8 +128,10 @@ export function defaultAutoConfig(role = 'CLONE') {
     doWorldBossHk: true,
     doAssassinBoat: true,
     autoUseLdt: true,
+    useQtyLdt: 0,
     autoBuyLdt: false,
     buyQtyLdt: 1,
+    autoFinishStuckDt: false,
     autoBuyKnbQty: 0,
     autoRewards: true,
     farmAutoByLevel: true,
@@ -216,8 +218,10 @@ export function compactFarmPreset() {
     doWorldBossHk: true,
     doAssassinBoat: true,
     autoUseLdt: true,
+    useQtyLdt: 0,
     autoBuyLdt: false,
     buyQtyLdt: 1,
+    autoFinishStuckDt: false,
     autoBuyKnbQty: 0,
     autoRewards: true,
     farmAutoByLevel: true,
@@ -436,6 +440,9 @@ export function normalizeAccount(raw = {}, existing = null) {
   mergedAuto.autoApplyGamePrefs = mergedAuto.autoApplyGamePrefs !== false;
   mergedAuto.autoSellJunk = false;
   mergedAuto.autoSellTown = false;
+  mergedAuto.useQtyLdt = Math.max(0, Math.min(100, Math.floor(Number(mergedAuto.useQtyLdt) || 0)));
+  mergedAuto.buyQtyLdt = Math.max(0, Math.min(100, Math.floor(Number(mergedAuto.buyQtyLdt ?? 1) || 0)));
+  mergedAuto.autoFinishStuckDt = Boolean(mergedAuto.autoFinishStuckDt);
   mergedAuto.farmSmartMap = Boolean(mergedAuto.farmSmartMap || mergedAuto.farmMap === '__SMART__');
   if (mergedAuto.farmSmartMap) {
     mergedAuto.farmAutoByLevel = false;

@@ -1002,7 +1002,7 @@ function renderAccIpTab(body, acc) {
   if (autoWarp.state === 'PREPARING') {
     warpRowHtml = `<div class="ip-row"><div><b>☁️ Auto-WARP miễn phí</b><div class="note">⏳ Đang khởi tạo &amp; kiểm tra IPv4 riêng...</div></div></div>`;
   } else if (autoWarp.activeCount === 0 && autoWarp.lastError && Boolean(state.settings?.autoWarpEnabled)) {
-    warpRowHtml = `<div class="ip-row"><div><b>☁️ Auto-WARP dự phòng</b><div class="note">⚠️ ${esc(autoWarp.lastError)} → Xoay ca IP Gốc ≤ 4 acc</div></div></div>`;
+    warpRowHtml = `<div class="ip-row"><div><b>☁️ Auto-WARP dự phòng</b><div class="note">⚠️ ${esc(autoWarp.lastError)} → Xoay ca IP Gốc ≤ 2 acc</div></div></div>`;
   }
 
   body.innerHTML = `
@@ -2263,7 +2263,7 @@ document.getElementById('wgFile')?.addEventListener('change', async (ev) => {
     return;
   }
   const autoPool = Boolean(document.getElementById('wgAutoPool')?.checked);
-  const maxOnline = Number(document.getElementById('wgMax')?.value || 4);
+  const maxOnline = Number(document.getElementById('wgMax')?.value || 2);
   let okCount = 0;
   const errs = [];
   for (const file of files) {
@@ -2299,7 +2299,7 @@ document.getElementById('btnAddWgProxy')?.addEventListener('click', async () => 
       name: document.getElementById('wgName').value.trim(),
       wgConfText,
       autoPool: Boolean(document.getElementById('wgAutoPool')?.checked),
-      maxOnline: Number(document.getElementById('wgMax').value || 4)
+      maxOnline: Number(document.getElementById('wgMax').value || 2)
     });
     if (res?.proxyGroup && !(state.proxyGroups || []).some((x) => x.id === res.proxyGroup.id)) {
       state.proxyGroups = [...(state.proxyGroups || []), res.proxyGroup];
@@ -2319,7 +2319,7 @@ document.getElementById('btnAddProxy').onclick = async () => {
       name: document.getElementById('pxName').value.trim(),
       rawProxy: document.getElementById('pxRaw').value.trim(),
       autoPool: Boolean(document.getElementById('pxAutoPool')?.checked),
-      maxOnline: Number(document.getElementById('pxMax').value || 4)
+      maxOnline: Number(document.getElementById('pxMax').value || 2)
     });
     if (res?.proxyGroup && !(state.proxyGroups || []).some((x) => x.id === res.proxyGroup.id)) {
       state.proxyGroups = [...(state.proxyGroups || []), res.proxyGroup];

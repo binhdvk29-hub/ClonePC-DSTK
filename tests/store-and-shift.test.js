@@ -131,25 +131,25 @@ test('ShiftScheduler enforces <= 8 acc/IP and rotates 1 Main + 15 Clones into ba
       shiftGroup: 0
     });
   }
-  const proxyGroups = [{ id: 'direct', name: 'IP Gốc', proxyUrl: '', maxOnline: 4 }];
-  const plan = buildShiftPlan(accounts, proxyGroups, { maxAccountsPerIp: 4, shiftRotationEnabled: true });
+  const proxyGroups = [{ id: 'direct', name: 'IP Gốc', proxyUrl: '', maxOnline: 2 }];
+  const plan = buildShiftPlan(accounts, proxyGroups, { maxAccountsPerIp: 2, shiftRotationEnabled: true });
   const direct = plan.get('direct');
 
   assert.equal(direct.needsRotation, true);
-  // 1 pinned main + max 7 clones per shift => 15 clones = 3 shifts (7 + 7 + 1 clones)
-  assert.equal(direct.shifts.length, 5);
+  // 1 pinned main + max 1 clone per shift => 15 clones = 15 shifts under 2 acc/IP limit
+  assert.equal(direct.shifts.length, 15);
   for (const sh of direct.shifts) {
     assert.ok(sh.length <= MAX_ACCOUNTS_PER_IP);
     assert.ok(sh.some((a) => a.id === 'main'));
   }
 
-  // Guard check: 8 running on direct blocks the 9th
-  const running8 = accounts.slice(0, 4);
+  // Guard check: 2 running on direct blocks the 3rd
+  const running2 = accounts.slice(0, 2);
   const blockRes = canStartAccountOnIp({
-    targetAccount: accounts[4],
-    runningAccounts: running8,
+    targetAccount: accounts[2],
+    runningAccounts: running2,
     proxyGroups,
-    settings: { maxAccountsPerIp: 4 }
+    settings: { maxAccountsPerIp: 2 }
   });
   assert.equal(blockRes.allowed, false);
 
@@ -157,9 +157,9 @@ test('ShiftScheduler enforces <= 8 acc/IP and rotates 1 Main + 15 Clones into ba
   const otherProxyAcc = { id: 'px', username: 'px', role: 'CLONE', proxyGroupId: 'proxy2', enabled: true };
   const allowRes = canStartAccountOnIp({
     targetAccount: otherProxyAcc,
-    runningAccounts: running8,
-    proxyGroups: [...proxyGroups, { id: 'proxy2', name: 'Proxy 2', maxOnline: 4 }],
-    settings: { maxAccountsPerIp: 4 }
+    runningAccounts: running2,
+    proxyGroups: [...proxyGroups, { id: 'proxy2', name: 'Proxy 2', maxOnline: 2 }],
+    settings: { maxAccountsPerIp: 2 }
   });
   assert.equal(allowRes.allowed, true);
 });
@@ -434,30 +434,30 @@ test('selectNextAccountsForDynamicQueue caps at 8/IP, yields done MAIN, and wake
     });
   }
 
-  // With Main done & no mail sweep pending, 8 slots go to clones c1..c8
+  // With Main done & no mail sweep pending, 2 slots go to clones c1..c2 (2 acc/IP cap)
   const q1 = selectNextAccountsForDynamicQueue({
     accounts,
     runningIds: new Set(),
     proxyGroups,
-    settings: { maxAccountsPerIp: 4, maxConcurrentTabs: 4 },
+    settings: { maxAccountsPerIp: 2, maxConcurrentTabs: 4 },
     vnDate,
     pendingMainMailSweep: false
   });
-  assert.equal(q1.toStart.length, 4);
+  assert.equal(q1.toStart.length, 2);
   assert.equal(q1.toStart.some((x) => x.account.id === 'main'), false);
   assert.equal(q1.remainingTodayCount, 13);
 
-  // When 3 clones remain (10 done) and pendingMainMailSweep=true, wakes MAIN in mailSweepOnly mode!
-  for (let i = 1; i <= 10; i++) accounts[i].dailyProgress.farmDoneDate = vnDate;
+  // When 1 clone remains (12 done) and pendingMainMailSweep=true, wakes MAIN in mailSweepOnly mode within 2 acc/IP cap!
+  for (let i = 1; i <= 12; i++) accounts[i].dailyProgress.farmDoneDate = vnDate;
   const q2 = selectNextAccountsForDynamicQueue({
     accounts,
     runningIds: new Set(),
     proxyGroups,
-    settings: { maxAccountsPerIp: 4, maxConcurrentTabs: 4 },
+    settings: { maxAccountsPerIp: 2, maxConcurrentTabs: 4 },
     vnDate,
     pendingMainMailSweep: true
   });
-  assert.equal(q2.toStart.length, 4); // 3 remaining clones + 1 MAIN mailSweepOnly
+  assert.equal(q2.toStart.length, 2);
   const mainEntry = q2.toStart.find((x) => x.account.id === 'main');
   assert.ok(mainEntry);
   assert.equal(mainEntry.mailSweepOnly, true);
@@ -467,8 +467,8 @@ test('selectBossHkWavePlan supports Method A (RELAY_WAVE on 1 IP) and Method B (
   const vnDate = '2026-12-10';
   const bossWindow = { active: true, phase: 'FIGHT', slotId: '2026-12-10_720' };
 
-  // Method A: 14 accounts on 1 direct IP, fair rotation picks fewer kills today first
-  const directGroups = [{ id: 'direct', name: 'IP Gốc', maxOnline: 4 }];
+  // Method A: 14 accounts on 1 direct IP, fair rotation picks fewer kills today first (capped at 2 acc/IP)
+  const directGroups = [{ id: 'direct', name: 'IP Gốc', maxOnline: 2 }];
   const accountsA = [];
   for (let i = 1; i <= 14; i++) {
     accountsA.push({
@@ -488,20 +488,20 @@ test('selectBossHkWavePlan supports Method A (RELAY_WAVE on 1 IP) and Method B (
     accounts: accountsA,
     runningAccounts: [accountsA[0], accountsA[1]], // a1 & a2 cleared slot -> should stop!
     proxyGroups: directGroups,
-    settings: { maxAccountsPerIp: 4, maxConcurrentTabs: 4, bossHkMode: 'AUTO', bossHkBurstMaxTabs: 16 },
+    settings: { maxAccountsPerIp: 2, maxConcurrentTabs: 4, bossHkMode: 'AUTO', bossHkBurstMaxTabs: 16 },
     bossWindow,
     vnDate
   });
   assert.equal(planA.effectiveMode, 'RELAY_WAVE');
   assert.equal(planA.toStop.length, 2);
-  assert.equal(planA.toStart.length, 4);
+  assert.equal(planA.toStart.length, 2);
   // Priority goes to accounts with bossHkKillsToday === 0 (a10..a14)
-  assert.deepEqual(planA.toStart.slice(0, 4).map((a) => a.id), ['a10', 'a11', 'a12', 'a13']);
+  assert.deepEqual(planA.toStart.slice(0, 2).map((a) => a.id), ['a10', 'a11']);
 
-  // Method B: 14 accounts split across 2 proxies (7 + 7 <= 8/IP each) -> ALL 14 launched simultaneously!
+  // Method B: 14 accounts split across 2 proxies (2 acc/IP each -> 4 launched simultaneously!)
   const dualGroups = [
-    { id: 'direct', name: 'IP Gốc', maxOnline: 4 },
-    { id: 'px1', name: 'Proxy 1', maxOnline: 4 }
+    { id: 'direct', name: 'IP Gốc', maxOnline: 2 },
+    { id: 'px1', name: 'Proxy 1', maxOnline: 2 }
   ];
   const accountsB = accountsA.map((a, idx) => ({
     ...a,
@@ -512,13 +512,13 @@ test('selectBossHkWavePlan supports Method A (RELAY_WAVE on 1 IP) and Method B (
     accounts: accountsB,
     runningAccounts: [],
     proxyGroups: dualGroups,
-    settings: { maxAccountsPerIp: 4, maxConcurrentTabs: 4, bossHkMode: 'AUTO', bossHkBurstMaxTabs: 16 },
+    settings: { maxAccountsPerIp: 2, maxConcurrentTabs: 4, bossHkMode: 'AUTO', bossHkBurstMaxTabs: 16 },
     bossWindow,
     vnDate
   });
   assert.equal(planB.effectiveMode, 'ALL_GROUPS_BURST');
   assert.equal(planB.globalBossCap, 16);
-  assert.equal(planB.toStart.length, 8);
+  assert.equal(planB.toStart.length, 4);
 });
 
 test('keepRunningAfterDaily pins clones across shifts and keeps them eligible in DYNAMIC_QUEUE', () => {
@@ -537,16 +537,16 @@ test('keepRunningAfterDaily pins clones across shifts and keeps them eligible in
   assert.equal(directPlan.pinnedMains.length, 1);
   assert.equal(directPlan.pinnedMains[0].id, 'c1');
 
-  // Option 1: keepRunningAfterDaily (c1) reopens FIRST, then remaining slot opens pending daily account (c4)
+  // Option 1: keepRunningAfterDaily (c1) reopens FIRST (with 1 running -> 1 slot left under 2 acc/IP)
   const q1 = selectNextAccountsForDynamicQueue({
     accounts,
-    runningIds: new Set(['c2', 'c3']),
+    runningIds: new Set(['c2']),
     proxyGroups: groups,
-    settings: { maxAccountsPerIp: 4, maxConcurrentTabs: 4 },
+    settings: { maxAccountsPerIp: 2, maxConcurrentTabs: 4 },
     vnDate,
     pendingMainMailSweep: false
   });
-  assert.deepEqual(q1.toStart.map((x) => x.account.id), ['c1', 'c4']);
+  assert.deepEqual(q1.toStart.map((x) => x.account.id), ['c1']);
 
   // Once only c1 is idle after all daily farm done, queue still starts/keeps c1 online
   const allDone = accounts.map((a) => ({ ...a, dailyProgress: { farmDoneDate: vnDate } }));
@@ -795,7 +795,7 @@ test('Rolling Phase 2 Tower + 24h Speed Evaluation + Lien Dau daily gate work co
       bossWindow: { active: true, slotId: `${vnDate}_720` },
       vnDate
     });
-    assert.deepEqual(bossPlan.toStart.map((a) => a.id), ['bPin', 'bFast', 'bMid', 'bSlow']);
+    assert.deepEqual(bossPlan.toStart.map((a) => a.id), ['bPin', 'bFast']);
 
     const qPreview = computeQueueOrderPreview({
       accounts: day2Accounts,
@@ -1077,17 +1077,17 @@ test('KEEP_ALL_RUNNING persists setting, keeps completed & MAIN accounts queued 
     });
     assert.deepEqual(planCap2.toStart.map((x) => x.account.id), ['m1', 'c1']);
 
-    // With higher cap (8), all non-manual-paused completed accounts are started & kept running
+    // With higher tab cap (4) on 1 IP, still strictly capped at 2 acc/IP
     const planAll = selectNextAccountsForDynamicQueue({
       accounts,
       runningIds: new Set(),
       pausedIds: new Set(),
       manualPausedIds: new Set(['c3_paused']),
       proxyGroups: [],
-      settings: { schedulerMode: 'KEEP_ALL_RUNNING', maxAccountsPerIp: 4, maxConcurrentTabs: 4 },
+      settings: { schedulerMode: 'KEEP_ALL_RUNNING', maxAccountsPerIp: 2, maxConcurrentTabs: 4 },
       vnDate
     });
-    assert.deepEqual(planAll.toStart.map((x) => x.account.id), ['m1', 'c1', 'c2']);
+    assert.deepEqual(planAll.toStart.map((x) => x.account.id), ['m1', 'c1']);
 
     // Tower speed swap never evicts in KEEP_ALL_RUNNING
     const swapPlan = selectTowerSpeedSwapPlan({
@@ -1356,6 +1356,29 @@ test('Da Tau 30m stuck auto-finish, flexible LDT buy/use (0=max), dual-login gua
 
     const preload = buildPreloadScript({ tabIndex: 0, accountId: 'u_dt' });
     assert.ok(preload.includes("'webdriver'") && preload.includes('vi-VN'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('MAX_ACCOUNTS_PER_IP is 2 and pickDeviceProfile returns deterministic specific real device profiles', async () => {
+  const { pickDeviceProfile, buildPreloadScript } = await import('../src/inject/stealth-loop.js');
+  assert.equal(MAX_ACCOUNTS_PER_IP, 2);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dstk-cap2-dev-'));
+  try {
+    const store = new ConfigStore(tmpDir);
+    store.load();
+    const px = store.upsertProxyGroup({ name: 'Test PX', rawProxy: '10.0.0.2:8080', maxOnline: 4 });
+    assert.equal(px.maxOnline, 2);
+
+    const p1 = pickDeviceProfile('acc-alpha');
+    const p1Again = pickDeviceProfile('acc-alpha');
+    assert.deepEqual(p1, p1Again);
+    assert.ok(p1.model && p1.ua.includes(p1.model) && p1.webglRenderer);
+
+    const preload = buildPreloadScript({ tabIndex: 0, accountId: 'acc-alpha' });
+    assert.ok(preload.includes('userAgentData') && preload.includes(p1.model) && preload.includes(p1.webglRenderer));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

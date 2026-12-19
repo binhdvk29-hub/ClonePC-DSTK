@@ -71,10 +71,10 @@ test('dedupeVerifiedTunnels removes host IP match, empty IPs, and duplicate egre
 test('buildEffectiveTopology pins MAIN/direct first, routes 9..16 to auto-warp-1, keeps sticky & manual proxies, without mutating inputs', () => {
   const proxyGroups = [
     defaultDirectProxyGroup(),
-    { id: 'px-custom', name: 'Private Proxy', proxyUrl: 'http://10.0.0.1:8080', maxOnline: 4 }
+    { id: 'px-custom', name: 'Private Proxy', proxyUrl: 'http://10.0.0.1:8080', maxOnline: 2 }
   ];
   const warpGroups = [
-    { id: 'auto-warp-1', name: '☁️ Auto-WARP #1 (104.28.1.2)', proxyUrl: 'socks5://127.0.0.1:40101', maxOnline: 4, autoManaged: true }
+    { id: 'auto-warp-1', name: '☁️ Auto-WARP #1 (104.28.1.2)', proxyUrl: 'socks5://127.0.0.1:40101', maxOnline: 2, autoManaged: true }
   ];
   const accounts = [];
   for (let i = 1; i <= 15; i++) {
@@ -90,7 +90,7 @@ test('buildEffectiveTopology pins MAIN/direct first, routes 9..16 to auto-warp-1
     proxyGroups,
     activeWarpGroups: warpGroups,
     runningEffectiveGroupById,
-    settings: { maxAccountsPerIp: 8 }
+    settings: { maxAccountsPerIp: 2 }
   });
 
   // Never mutate original account records
@@ -280,7 +280,7 @@ test('buildEffectiveTopology respects maxOnline=1, maxOnline=0, and prioritizes 
     name: 'Proton JP',
     proxyUrl: 'socks5://127.0.0.1:40200',
     autoPool: true,
-    maxOnline: 4
+    maxOnline: 2
   };
   const warpGroup = {
     id: 'auto-warp-1',
@@ -296,7 +296,7 @@ test('buildEffectiveTopology respects maxOnline=1, maxOnline=0, and prioritizes 
   });
   const counts = { direct: 0, 'wg-proton-1': 0, 'auto-warp-1': 0 };
   for (const a of resPriority.accounts) counts[a.proxyGroupId] = (counts[a.proxyGroupId] || 0) + 1;
-  assert.deepEqual(counts, { direct: 4, 'wg-proton-1': 4, 'auto-warp-1': 0 });
+  assert.deepEqual(counts, { direct: 3, 'wg-proton-1': 3, 'auto-warp-1': 2 });
 
   assert.equal(
     computeEffectiveMaxTabs({ settings: { maxConcurrentTabs: 4, autoWarpEnabled: true }, extraSlots: 1, totalRamGb: 16, freeRamGb: 8 }),
@@ -423,9 +423,9 @@ test('Multi-WG support: allows N distinct WireGuard configs, rejects duplicate c
       accounts: accs,
       proxyGroups: [
         defaultDirectProxyGroup(),
-        { id: 'wg-1', type: 'wireguard', autoPool: true, proxyUrl: 'socks5://127.0.0.1:41001', maxOnline: 4 },
-        { id: 'wg-2', type: 'wireguard', autoPool: true, proxyUrl: 'socks5://127.0.0.1:41002', maxOnline: 4 },
-        { id: 'wg-3', type: 'wireguard', autoPool: true, proxyUrl: 'socks5://127.0.0.1:41003', maxOnline: 4 }
+        { id: 'wg-1', type: 'wireguard', autoPool: true, proxyUrl: 'socks5://127.0.0.1:41001', maxOnline: 2 },
+        { id: 'wg-2', type: 'wireguard', autoPool: true, proxyUrl: 'socks5://127.0.0.1:41002', maxOnline: 2 },
+        { id: 'wg-3', type: 'wireguard', autoPool: true, proxyUrl: 'socks5://127.0.0.1:41003', maxOnline: 2 }
       ]
     });
     const counts = {};
@@ -516,7 +516,7 @@ test('Socks5BridgeManager bridges authenticated SOCKS5 to no-auth loopback and s
       username: 'mh18',
       password: 'okpass',
       autoPool: true,
-      maxOnline: 4
+      maxOnline: 2
     };
     const localUrl = await bridge.ensureBridge(pxGroup);
     assert.ok(localUrl.startsWith('socks5://127.0.0.1:'));
@@ -559,7 +559,7 @@ test('Socks5BridgeManager bridges authenticated SOCKS5 to no-auth loopback and s
       proxyGroups: [
         defaultDirectProxyGroup(),
         effGroup,
-        { id: 'px-socks-2', type: 'proxy', proxyUrl: 'socks5://127.0.0.1:41099', autoPool: true, maxOnline: 4 }
+        { id: 'px-socks-2', type: 'proxy', proxyUrl: 'socks5://127.0.0.1:41099', autoPool: true, maxOnline: 2 }
       ]
     });
     const counts = {};

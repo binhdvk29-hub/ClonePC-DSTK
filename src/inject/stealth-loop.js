@@ -7,6 +7,152 @@ import crypto from 'node:crypto';
  * - Enforces 1.0x stealth rAF throttling (~8.7 FPS headless) with safeDelta <= 155ms.
  * - Spoofs `visibilityState = 'visible'` so Chrome headless never freezes game loops.
  */
+const REAL_DEVICE_PROFILES = [
+  {
+    id: 'galaxy-s23',
+    brand: 'Samsung',
+    model: 'SM-S911B',
+    osVersion: '14.0.0',
+    chromeMajor: '131',
+    chromeFull: '131.0.6778.135',
+    ua: 'Mozilla/5.0 (Linux; Android 14; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.135 Mobile Safari/537.36',
+    platform: 'Linux armv8l',
+    width: 360,
+    height: 780,
+    dpr: 3,
+    cores: 8,
+    memory: 8,
+    webglVendor: 'Qualcomm',
+    webglRenderer: 'Adreno (TM) 740'
+  },
+  {
+    id: 'galaxy-a54',
+    brand: 'Samsung',
+    model: 'SM-A546E',
+    osVersion: '14.0.0',
+    chromeMajor: '130',
+    chromeFull: '130.0.6723.107',
+    ua: 'Mozilla/5.0 (Linux; Android 14; SM-A546E) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.107 Mobile Safari/537.36',
+    platform: 'Linux armv8l',
+    width: 384,
+    height: 854,
+    dpr: 2.8125,
+    cores: 8,
+    memory: 8,
+    webglVendor: 'ARM',
+    webglRenderer: 'Mali-G68'
+  },
+  {
+    id: 'xiaomi-13',
+    brand: 'Xiaomi',
+    model: '2211133G',
+    osVersion: '14.0.0',
+    chromeMajor: '131',
+    chromeFull: '131.0.6778.104',
+    ua: 'Mozilla/5.0 (Linux; Android 14; 2211133G) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.104 Mobile Safari/537.36',
+    platform: 'Linux armv8l',
+    width: 393,
+    height: 873,
+    dpr: 2.75,
+    cores: 8,
+    memory: 8,
+    webglVendor: 'Qualcomm',
+    webglRenderer: 'Adreno (TM) 740'
+  },
+  {
+    id: 'redmi-note-13-pro',
+    brand: 'Redmi',
+    model: '2312DRA50G',
+    osVersion: '13.0.0',
+    chromeMajor: '129',
+    chromeFull: '129.0.6668.100',
+    ua: 'Mozilla/5.0 (Linux; Android 13; 2312DRA50G) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.6668.100 Mobile Safari/537.36',
+    platform: 'Linux armv8l',
+    width: 393,
+    height: 873,
+    dpr: 2.75,
+    cores: 8,
+    memory: 8,
+    webglVendor: 'Qualcomm',
+    webglRenderer: 'Adreno (TM) 710'
+  },
+  {
+    id: 'oppo-reno10',
+    brand: 'OPPO',
+    model: 'CPH2531',
+    osVersion: '14.0.0',
+    chromeMajor: '130',
+    chromeFull: '130.0.6723.86',
+    ua: 'Mozilla/5.0 (Linux; Android 14; CPH2531) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.86 Mobile Safari/537.36',
+    platform: 'Linux armv8l',
+    width: 360,
+    height: 804,
+    dpr: 3,
+    cores: 8,
+    memory: 8,
+    webglVendor: 'ARM',
+    webglRenderer: 'Mali-G68 MC4'
+  },
+  {
+    id: 'vivo-v29',
+    brand: 'vivo',
+    model: 'V2250',
+    osVersion: '13.0.0',
+    chromeMajor: '129',
+    chromeFull: '129.0.6668.81',
+    ua: 'Mozilla/5.0 (Linux; Android 13; V2250) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.6668.81 Mobile Safari/537.36',
+    platform: 'Linux armv8l',
+    width: 360,
+    height: 800,
+    dpr: 3,
+    cores: 8,
+    memory: 12,
+    webglVendor: 'Qualcomm',
+    webglRenderer: 'Adreno (TM) 642L'
+  },
+  {
+    id: 'pixel-7',
+    brand: 'Google',
+    model: 'Pixel 7',
+    osVersion: '14.0.0',
+    chromeMajor: '131',
+    chromeFull: '131.0.6778.135',
+    ua: 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.135 Mobile Safari/537.36',
+    platform: 'Linux armv8l',
+    width: 412,
+    height: 915,
+    dpr: 2.625,
+    cores: 8,
+    memory: 8,
+    webglVendor: 'ARM',
+    webglRenderer: 'Mali-G710'
+  },
+  {
+    id: 'oneplus-11',
+    brand: 'OnePlus',
+    model: 'CPH2449',
+    osVersion: '14.0.0',
+    chromeMajor: '130',
+    chromeFull: '130.0.6723.107',
+    ua: 'Mozilla/5.0 (Linux; Android 14; CPH2449) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.107 Mobile Safari/537.36',
+    platform: 'Linux armv8l',
+    width: 412,
+    height: 919,
+    dpr: 3.5,
+    cores: 8,
+    memory: 12,
+    webglVendor: 'Qualcomm',
+    webglRenderer: 'Adreno (TM) 740'
+  }
+];
+
+export function pickDeviceProfile(accountId, seed = '') {
+  const key = `${String(seed || 'dstk')}:${String(accountId || 'default')}`;
+  const digest = crypto.createHash('sha256').update(key).digest();
+  const idx = digest.readUInt32BE(0) % REAL_DEVICE_PROFILES.length;
+  return { ...REAL_DEVICE_PROFILES[idx] };
+}
+
 function derivePerAccountDeviceId(seed, accountId) {
   const cleanSeed = /^[a-zA-Z0-9-]{8,64}$/.test(String(seed || '')) ? String(seed) : '';
   const cleanAcc = String(accountId || '').trim();
@@ -29,6 +175,8 @@ export function buildPreloadScript({
   const clampedMs = Math.max(50, Math.min(500, Number(fpsHeadlessMs) || 115));
   const sharedSeed = /^[a-zA-Z0-9-]{8,64}$/.test(String(deviceIdSeed || '')) ? String(deviceIdSeed) : '';
   const cleanDev = derivePerAccountDeviceId(sharedSeed, accountId);
+  const devProf = pickDeviceProfile(accountId, sharedSeed);
+  const devProfJson = JSON.stringify(devProf);
 
   return `(function () {
   'use strict';
@@ -212,17 +360,82 @@ export function buildPreloadScript({
   } catch (eMsg) {}
 
   // 4. Keep page logically visible in headless browser & configure skip-draw flag
-  // + Mask webdriver / locale / Headless UA fingerprint for proxy stealth
+  // + Spoof consistent specific real Android device profile (UA, CH-UA, GPU, screen, locale)
   window.__PC_FORCE_SKIP_DRAW__ = ${disableCanvasRender ? 'true' : 'false'};
   window.__VLM_SKIP_DRAW__ = ${disableCanvasRender ? 'true' : 'false'};
   try {
-    Object.defineProperty(Navigator.prototype, 'webdriver', { configurable: true, get: function () { return false; } });
-    Object.defineProperty(Navigator.prototype, 'language', { configurable: true, get: function () { return 'vi-VN'; } });
-    Object.defineProperty(Navigator.prototype, 'languages', { configurable: true, get: function () { return ['vi-VN', 'vi', 'en-US', 'en']; } });
-    if (typeof navigator !== 'undefined' && /Headless/i.test(navigator.userAgent || '')) {
-      var cleanUa = String(navigator.userAgent).replace(/Headless/gi, '');
-      Object.defineProperty(Navigator.prototype, 'userAgent', { configurable: true, get: function () { return cleanUa; } });
-    }
+    var dp = ${devProfJson};
+    window.__pcDeviceProfile = { id: dp.id, brand: dp.brand, model: dp.model };
+    var defineNav = function (prop, val) {
+      try {
+        Object.defineProperty(Navigator.prototype, prop, { configurable: true, get: function () { return val; } });
+      } catch (eD) {}
+    };
+    defineNav('webdriver', false);
+    defineNav('userAgent', dp.ua);
+    defineNav('platform', dp.platform);
+    defineNav('language', 'vi-VN');
+    defineNav('languages', ['vi-VN', 'vi', 'en-US', 'en']);
+    defineNav('hardwareConcurrency', dp.cores);
+    defineNav('deviceMemory', dp.memory);
+    defineNav('maxTouchPoints', 5);
+    var uaBrands = [
+      { brand: 'Chromium', version: dp.chromeMajor },
+      { brand: 'Google Chrome', version: dp.chromeMajor },
+      { brand: 'Not?A_Brand', version: '99' }
+    ];
+    var uaFullBrands = [
+      { brand: 'Chromium', version: dp.chromeFull },
+      { brand: 'Google Chrome', version: dp.chromeFull },
+      { brand: 'Not?A_Brand', version: '99.0.0.0' }
+    ];
+    defineNav('userAgentData', {
+      brands: uaBrands,
+      mobile: true,
+      platform: 'Android',
+      getHighEntropyValues: function (hints) {
+        var out = { brands: uaBrands, mobile: true, platform: 'Android' };
+        if (Array.isArray(hints)) {
+          if (hints.indexOf('architecture') >= 0) out.architecture = 'arm';
+          if (hints.indexOf('bitness') >= 0) out.bitness = '64';
+          if (hints.indexOf('model') >= 0) out.model = dp.model;
+          if (hints.indexOf('platformVersion') >= 0) out.platformVersion = dp.osVersion;
+          if (hints.indexOf('uaFullVersion') >= 0) out.uaFullVersion = dp.chromeFull;
+          if (hints.indexOf('fullVersionList') >= 0) out.fullVersionList = uaFullBrands;
+          if (hints.indexOf('wow64') >= 0) out.wow64 = false;
+        }
+        return Promise.resolve(out);
+      },
+      toJSON: function () {
+        return { brands: uaBrands, mobile: true, platform: 'Android' };
+      }
+    });
+    defineNav('connection', {
+      effectiveType: '4g',
+      rtt: 50,
+      downlink: 10,
+      saveData: false,
+      type: 'wifi',
+      addEventListener: function () {},
+      removeEventListener: function () {}
+    });
+    try {
+      Object.defineProperty(Screen.prototype, 'width', { configurable: true, get: function () { return dp.width; } });
+      Object.defineProperty(Screen.prototype, 'height', { configurable: true, get: function () { return dp.height; } });
+      Object.defineProperty(Screen.prototype, 'availWidth', { configurable: true, get: function () { return dp.width; } });
+      Object.defineProperty(Screen.prototype, 'availHeight', { configurable: true, get: function () { return dp.height; } });
+    } catch (eScr) {}
+    try {
+      [typeof WebGLRenderingContext !== 'undefined' ? WebGLRenderingContext : null, typeof WebGL2RenderingContext !== 'undefined' ? WebGL2RenderingContext : null].forEach(function (Gl) {
+        if (!Gl || !Gl.prototype || typeof Gl.prototype.getParameter !== 'function') return;
+        var origGlParam = Gl.prototype.getParameter;
+        Gl.prototype.getParameter = function (p) {
+          if (p === 37445) return dp.webglVendor;
+          if (p === 37446) return dp.webglRenderer;
+          return origGlParam.apply(this, arguments);
+        };
+      });
+    } catch (eGl) {}
   } catch (eFp) {}
   try {
     Object.defineProperty(document, 'hidden', { configurable: true, get: function () { return false; } });

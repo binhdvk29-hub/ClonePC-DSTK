@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { MAX_WARP_TUNNELS, parseWireGuardConf } from '../core/auto-warp.js';
 
 export const DEFAULT_GAME_URL = 'https://volamidle.vn/';
-export const MAX_ACCOUNTS_PER_IP = 4;
+export const MAX_ACCOUNTS_PER_IP = 2;
 
 export const EVENT_EXCHANGE_ITEMS = [
   { key: 'qht', index: 0, cost: 10, label: 'Quế Hoa Tửu', desc: '10 Chuông Vàng' },
@@ -333,7 +333,7 @@ export function defaultDirectProxyGroup() {
     username: '',
     password: '',
     maxOnline: MAX_ACCOUNTS_PER_IP,
-    notes: 'Mạng trực tiếp của máy PC (tối đa 4 acc online cùng lúc / IP).'
+    notes: 'Mạng trực tiếp của máy PC (tối đa 2 acc online cùng lúc / IP).'
   };
 }
 

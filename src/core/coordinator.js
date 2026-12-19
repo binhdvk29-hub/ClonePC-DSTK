@@ -1806,7 +1806,7 @@ export class Coordinator extends EventEmitter {
   }
 
   /**
-   * Starts Shift Scheduler across all Proxy Groups (enforcing <= 4 acc/IP automatically).
+   * Starts Shift Scheduler across all Proxy Groups (enforcing <= 2 acc/IP automatically).
    */
   async startAllWithShiftPlan() {
     this.manualPausedIds.clear();
@@ -1842,7 +1842,7 @@ export class Coordinator extends EventEmitter {
           this.startAccount(acc.id).catch(() => {});
         }
       }
-      this._log(null, 'Đã khởi động điều phối Xoay Ca cố định (giới hạn an toàn <= 4 acc/IP)');
+      this._log(null, 'Đã khởi động điều phối Xoay Ca cố định (giới hạn an toàn <= 2 acc/IP)');
       this._emitState();
       return;
     }
@@ -1850,7 +1850,7 @@ export class Coordinator extends EventEmitter {
     await this._runSchedulerStep().catch(() => {});
     const modeLabel = settings.schedulerMode === 'KEEP_ALL_RUNNING'
       ? 'Đã khởi động điều phối Duy trì chạy tất cả các acc (tôn trọng <= X acc/IP & ngưỡng máy)'
-      : 'Đã khởi động điều phối Cuốn Chiếu + Boss HK (giới hạn an toàn <= 4 acc/IP)';
+      : 'Đã khởi động điều phối Cuốn Chiếu + Boss HK (giới hạn an toàn <= 2 acc/IP)';
     this._log(null, modeLabel);
     this._emitState();
   }
@@ -1864,7 +1864,7 @@ export class Coordinator extends EventEmitter {
     );
     const gp = plan.get(groupId);
     if (!gp || gp.shifts.length <= 1) {
-      throw new Error('Nhóm IP này chỉ có 1 ca (<= 4 acc), không cần xoay ca.');
+      throw new Error('Nhóm IP này chỉ có 1 ca (<= 2 acc), không cần xoay ca.');
     }
 
     const cur = this.shiftState.get(groupId) || { currentShiftIdx: 0, startedAt: Date.now() };
@@ -3066,7 +3066,7 @@ export class Coordinator extends EventEmitter {
       if (existingMiss) continue;
 
       const rt = this.workers.get(acc.id);
-      let reason = 'Chưa kịp đến lượt xoay ca 30p Boss HK (giới hạn 4 acc/IP)';
+      let reason = 'Chưa kịp đến lượt xoay ca 30p Boss HK (giới hạn 2 acc/IP)';
       if (!this.schedulerRunning) {
         reason = 'Chưa bật chạy hệ thống (Scheduler dừng)';
       } else if (rt && rt.status === 'ERROR') {

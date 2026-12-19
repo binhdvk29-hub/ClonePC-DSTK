@@ -6,6 +6,7 @@ import { CdpClient, CdpPageSession } from './cdp-client.js';
 import { buildLoginAndProbeScript } from '../inject/login-step.js';
 import { findInstalledHeadlessShell } from './browser-installer.js';
 import { patchGameScriptSource } from '../inject/game-patcher.js';
+import { pickDeviceProfile } from '../inject/stealth-loop.js';
 
 const STATIC_JS_CACHE_TTL_MS = 30 * 60 * 1000;
 const STATIC_JS_CACHE_MAX = 16;
@@ -741,13 +742,33 @@ export class BrowserPoolManager {
       await page.send('Emulation.setTimezoneOverride', {
         timezoneId: 'Asia/Ho_Chi_Minh'
       }).catch(() => {});
-      const uaRes = await page.send('Browser.getVersion').catch(() => null);
-      if (uaRes?.userAgent && /Headless/i.test(uaRes.userAgent)) {
-        await page.send('Emulation.setUserAgentOverride', {
-          userAgent: uaRes.userAgent.replace(/Headless/gi, ''),
-          acceptLanguage: 'vi-VN,vi;q=0.9,en-US;q=0.8'
-        }).catch(() => {});
-      }
+      const devProf = pickDeviceProfile(accountId);
+      const uaMeta = {
+        brands: [
+          { brand: 'Chromium', version: devProf.chromeMajor },
+          { brand: 'Google Chrome', version: devProf.chromeMajor },
+          { brand: 'Not?A_Brand', version: '99' }
+        ],
+        fullVersionList: [
+          { brand: 'Chromium', version: devProf.chromeFull },
+          { brand: 'Google Chrome', version: devProf.chromeFull },
+          { brand: 'Not?A_Brand', version: '99.0.0.0' }
+        ],
+        platform: 'Android',
+        platformVersion: devProf.osVersion,
+        architecture: 'arm',
+        model: devProf.model,
+        mobile: true
+      };
+      await page.send('Emulation.setUserAgentOverride', {
+        userAgent: devProf.ua,
+        acceptLanguage: 'vi-VN,vi;q=0.9,en-US;q=0.8',
+        platform: 'Android',
+        userAgentMetadata: uaMeta
+      }).catch(() => page.send('Emulation.setUserAgentOverride', {
+        userAgent: devProf.ua,
+        acceptLanguage: 'vi-VN,vi;q=0.9,en-US;q=0.8'
+      }).catch(() => {}));
 
       if (preloadScript) {
         await page.send('Page.addScriptToEvaluateOnNewDocument', {
@@ -972,6 +993,32 @@ export class BrowserPoolManager {
         await client.send('Runtime.enable', {}, sessionId).catch(() => {});
         await client.send('Network.enable', {}, sessionId).catch(() => {});
         await client.send('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Ho_Chi_Minh' }, sessionId).catch(() => {});
+        const visProf = pickDeviceProfile(accountId);
+        await client.send('Emulation.setUserAgentOverride', {
+          userAgent: visProf.ua,
+          acceptLanguage: 'vi-VN,vi;q=0.9,en-US;q=0.8',
+          platform: 'Android',
+          userAgentMetadata: {
+            brands: [
+              { brand: 'Chromium', version: visProf.chromeMajor },
+              { brand: 'Google Chrome', version: visProf.chromeMajor },
+              { brand: 'Not?A_Brand', version: '99' }
+            ],
+            fullVersionList: [
+              { brand: 'Chromium', version: visProf.chromeFull },
+              { brand: 'Google Chrome', version: visProf.chromeFull },
+              { brand: 'Not?A_Brand', version: '99.0.0.0' }
+            ],
+            platform: 'Android',
+            platformVersion: visProf.osVersion,
+            architecture: 'arm',
+            model: visProf.model,
+            mobile: true
+          }
+        }, sessionId).catch(() => client.send('Emulation.setUserAgentOverride', {
+          userAgent: visProf.ua,
+          acceptLanguage: 'vi-VN,vi;q=0.9,en-US;q=0.8'
+        }, sessionId).catch(() => {}));
         await client.send('Runtime.addBinding', { name: '__pcBridgeEmit' }, sessionId).catch(() => {});
 
         if (typeof onBridgePayload === 'function') {

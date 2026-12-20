@@ -362,6 +362,17 @@ export function computeTowerSpeedEvaluation(accounts = [], vnDate = '', nowMs = 
   };
 }
 
+export function isDaTauRequiredNow(ac = {}, nowMs = Date.now()) {
+  if (ac && ac.daTauScheduleEnabled) {
+    const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(ac.daTauScheduleTime || '08:00').trim());
+    const targetMin = m ? (Number(m[1]) * 60 + Number(m[2])) : 8 * 60;
+    const vnNow = new Date(nowMs + 7 * 3600_000);
+    const curMin = vnNow.getUTCHours() * 60 + vnNow.getUTCMinutes();
+    return curMin >= targetMin;
+  }
+  return ac?.dt !== false;
+}
+
 export function evaluateAccountFarmDone({ account, runtime, settings, vnDate, nowMs = Date.now(), deferTower = false }) {
   const wantsTower = accountWantsTower(account);
   const onlyTower = Boolean(account?.autoConfig?.thapNeDon);
@@ -413,7 +424,7 @@ export function evaluateAccountFarmDone({ account, runtime, settings, vnDate, no
   const levelVal = typeof tel.level === 'number' && Number.isFinite(tel.level) ? tel.level : 0;
   const lowLevel = levelVal > 0 && levelVal < 20;
 
-  const dtOk = onlyTower || ac.dt === false || lowLevel || tel.dtDone === true || String(tel.daTauQuest || '').includes('(Xong)');
+  const dtOk = onlyTower || !isDaTauRequiredNow(ac, nowMs) || lowLevel || tel.dtDone === true || String(tel.daTauQuest || '').includes('(Xong)');
   const pbOk = onlyTower || ac.pb === false || lowLevel || (
     tel.pbServerConfirmed === true
       ? (tel.pbDone === true && Number(tel.pbRem || 0) <= 0)
@@ -524,7 +535,7 @@ export function evaluateAccountFarmDone({ account, runtime, settings, vnDate, no
   };
 }
 
-export function hasIncompleteServerConfirmedDaily(account, tel = {}) {
+export function hasIncompleteServerConfirmedDaily(account, tel = {}, nowMs = Date.now()) {
   if (!account || !tel || typeof tel !== 'object' || typeof tel.dtDone !== 'boolean') {
     return { incomplete: false, reasons: [] };
   }
@@ -534,7 +545,7 @@ export function hasIncompleteServerConfirmedDaily(account, tel = {}) {
   const lowLevel = levelVal > 0 && levelVal < 20;
   const reasons = [];
 
-  if (ac.dt !== false && !lowLevel && tel.dtDone === false && typeof tel.daTauQuest === 'string' && !tel.daTauQuest.includes('(Xong)')) {
+  if (isDaTauRequiredNow(ac, nowMs) && !lowLevel && tel.dtDone === false && typeof tel.daTauQuest === 'string' && !tel.daTauQuest.includes('(Xong)')) {
     reasons.push(`DT (${tel.daTauQuest})`);
   }
   if (ac.pb !== false && !lowLevel && tel.pbServerConfirmed === true && (tel.pbDone === false || Number(tel.pbRem || 0) > 0)) {

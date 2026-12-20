@@ -22,6 +22,7 @@ import {
   computeTowerSpeedEvaluation,
   evaluateAccountFarmDone,
   hasIncompleteServerConfirmedDaily,
+  isDaTauRequiredNow,
   getBossHkWindow,
   normalizeSlotId,
   selectBossHkWavePlan,
@@ -1423,4 +1424,35 @@ test('KTC LBDT buy respects kx:1, eliminates false buy success, awaits dtht fini
   const tplJs = fs.readFileSync(path.join(process.cwd(), 'src', 'inject', 'autopilot-template.js'), 'utf8');
   assert.ok(tplJs.includes('lastLdtBuyAt') && tplJs.includes('lastLdtUseAt'));
   assert.ok(tplJs.includes("actions.buyKtcItem('ldt', 1)"));
+});
+
+test('isDaTauRequiredNow and evaluateAccountFarmDone honor scheduled Da Tau time (VN UTC+7)', () => {
+  const ac = {
+    dt: false,
+    daTauScheduleEnabled: true,
+    daTauScheduleTime: '20:00',
+    pb: false,
+    knbMua: 0,
+    doiNguyenLieu: [],
+    dungDaiHongBao: false,
+    tbk: false,
+    st: false,
+    lienDau: false,
+    qua: false,
+    khan: false
+  };
+  const beforeMs = Date.UTC(2026, 11, 20, 12, 59, 0); // 19:59 VN
+  const afterMs = Date.UTC(2026, 11, 20, 13, 0, 0);   // 20:00 VN
+  assert.equal(isDaTauRequiredNow(ac, beforeMs), false);
+  assert.equal(isDaTauRequiredNow(ac, afterMs), true);
+
+  const acc = { id: 'dt1', role: 'CLONE', autoConfig: ac, dailyProgress: {} };
+  const rtBefore = { status: 'RUNNING', autoInstalled: true, startedAt: beforeMs - 120_000, telemetry: { level: 60, dtDone: false, daTauQuest: '0/40' } };
+  const rtAfter = { status: 'RUNNING', autoInstalled: true, startedAt: afterMs - 120_000, telemetry: { level: 60, dtDone: false, daTauQuest: '0/40' } };
+  const settings = { maxMinutesPerAccount: 120 };
+
+  assert.equal(evaluateAccountFarmDone({ account: acc, runtime: rtBefore, settings, vnDate: '2026-12-20', nowMs: beforeMs }).checks.dtOk, true);
+  assert.equal(evaluateAccountFarmDone({ account: acc, runtime: rtAfter, settings, vnDate: '2026-12-20', nowMs: afterMs }).checks.dtOk, false);
+  assert.equal(hasIncompleteServerConfirmedDaily(acc, rtBefore.telemetry, beforeMs).incomplete, false);
+  assert.equal(hasIncompleteServerConfirmedDaily(acc, rtAfter.telemetry, afterMs).incomplete, true);
 });

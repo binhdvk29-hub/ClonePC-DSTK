@@ -89,6 +89,10 @@ test('patchGameScriptSource patches real volamidle.vn game.js cleanly when avail
   assert.equal(patched.includes('!__vlmBlockTowerMount() && Ka(!0, !0)'), true);
   assert.equal(patched.includes('S3() && !__vlmBlockTowerMount()'), true);
   assert.equal(patched.includes('__vlmTowerKiteStep(A);\n  ($1() && Ah(A),'), true);
+  assert.equal(patched.includes('!window.__VLM_BLOCK_DATAU__ &&'), true);
+  assert.equal(patched.includes('var __vlmDoingSatThu = () => !!l.sat &&'), true);
+  assert.equal(patched.includes('startAssassin: function ()'), true);
+  assert.equal(patched.includes('startBoat: function ()'), true);
   assert.equal(patched.includes('boss3tier'), true);
   new vm.Script(patched, { filename: 'game.patched.js' });
 });
@@ -985,4 +989,63 @@ test('Tower kite anti-lag guard, visible inspector anti-backgrounding flags, and
     await coordinator.stopAll().catch(() => {});
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('startAssassin and startBoat run directly outside quest mode and respect guards', () => {
+  const patcherSrc = fs.readFileSync(path.join(process.cwd(), 'src/inject/game-patcher.js'), 'utf8');
+  const startIdx = patcherSrc.indexOf('startAssassin: function ()');
+  const endIdx = patcherSrc.indexOf('buyKtcItem: async function');
+  assert.ok(startIdx > 0 && endIdx > startIdx);
+  const snippet = `({ ${patcherSrc.slice(startIdx, endIdx).trim().replace(/,$/, '')} })`;
+
+  let ouCalls = 0;
+  let nlCalls = 0;
+  const ctx = {
+    o: { fac: 'wudang', mode: 'farm', lvl: 60, characterId: 'c1' },
+    l: { town: false, dg: null, tower: null, sat: null, battlefield: false, deadT: 0 },
+    lbCount: 3,
+    boatLeftVal: 2,
+    sourceAssassinBudget: { characterId: 'c1', remaining: 5, resetAt: Date.now() + 60_000 },
+    Ou: () => { ouCalls += 1; },
+    qc: () => 50,
+    N: (cat, k) => (cat === 'misc' && k === 'lb' ? ctx.lbCount : 0),
+    nl: () => { nlCalls += 1; },
+    d2: () => Boolean(ctx.l.dg || ctx.l.tower || ctx.l.deadT > 0),
+    Xo: () => true,
+    Ve: () => ctx.boatLeftVal,
+    y0: () => true
+  };
+  const actions = vm.runInNewContext(snippet, ctx);
+
+  // Assassin runs directly without switching o.mode to 'quest'
+  assert.deepEqual({ ...actions.startAssassin() }, { ok: true, started: true });
+  assert.equal(ouCalls, 1);
+  assert.equal(ctx.o.mode, 'farm');
+
+  // Blocked in town or when already fighting sat
+  ctx.l.town = true;
+  assert.deepEqual({ ...actions.startAssassin() }, { ok: false, reason: 'busy_or_town' });
+  assert.deepEqual({ ...actions.startBoat() }, { ok: false, reason: 'busy_or_town' });
+  ctx.l.town = false;
+  ctx.l.sat = { id: 1 };
+  assert.deepEqual({ ...actions.startAssassin() }, { ok: false, reason: 'busy_or_town' });
+  assert.deepEqual({ ...actions.startBoat() }, { ok: false, reason: 'busy_or_town' });
+  ctx.l.sat = null;
+
+  // Budget exhausted blocks assassin
+  ctx.sourceAssassinBudget.remaining = 0;
+  assert.deepEqual({ ...actions.startAssassin() }, { ok: false, reason: 'budget_exhausted' });
+  assert.equal(ouCalls, 1);
+
+  // Boat runs directly without switching o.mode to 'quest'
+  assert.deepEqual({ ...actions.startBoat() }, { ok: true, started: true });
+  assert.equal(nlCalls, 1);
+  assert.equal(ctx.o.mode, 'farm');
+
+  // Autopilot must block Da Tau before schedule time and never force quest mode for extras
+  const apSrc = fs.readFileSync(path.join(process.cwd(), 'src/inject/autopilot-template.js'), 'utf8');
+  assert.ok(apSrc.includes('window.__VLM_BLOCK_DATAU__ = dtWaitingSchedule;'));
+  assert.ok(apSrc.includes('if (dtWaitingSchedule && currentMode === \'quest\' && !live?.inSat && !live?.inDg)'));
+  assert.ok(apSrc.includes('if (!dtWaitingSchedule && dtEnabledNow)'));
+  assert.equal(apSrc.includes('(dtEnabledNow || ap.doQuestHelper || ap.daTauScheduleEnabled) && ap.doAssassinBoat !== false'), false);
 });

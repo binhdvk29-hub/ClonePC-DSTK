@@ -1048,4 +1048,6 @@ test('startAssassin and startBoat run directly outside quest mode and respect gu
   assert.ok(apSrc.includes('if (dtWaitingSchedule && currentMode === \'quest\' && !live?.inSat && !live?.inDg)'));
   assert.ok(apSrc.includes('if (!dtWaitingSchedule && dtEnabledNow)'));
   assert.equal(apSrc.includes('(dtEnabledNow || ap.doQuestHelper || ap.daTauScheduleEnabled) && ap.doAssassinBoat !== false'), false);
+  assert.ok(apSrc.includes('body.u2m:not(.mob) #app'));
+  assert.equal(apSrc.includes('body.u2m #app'), false);
 });

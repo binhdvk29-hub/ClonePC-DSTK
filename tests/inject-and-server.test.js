@@ -883,3 +883,62 @@ test('UI renderTableAndSummary and renderSummaryTab render accounts without Refe
   assert.ok(html.includes('window.__vlmUiReady') && html.includes('vlm_boot_reload_cnt') && html.includes('location.reload()'), 'index.html boot watchdog must auto-reload');
   assert.ok(appJs.includes('bootInitialState') && appJs.includes('window.__vlmUiReady = true') && appJs.includes('sseDisconnectedSince'), 'app.js must retry boot and auto-reload on prolonged SSE disconnect');
 });
+
+test('leaveTown exits town cleanly and selectZone blocks map-start in town under serverAuth', () => {
+  const patcherSrc = fs.readFileSync(path.join(process.cwd(), 'src/inject/game-patcher.js'), 'utf8');
+  const startIdx = patcherSrc.indexOf('leaveTown: function ()');
+  const endIdx = patcherSrc.indexOf('setAutoMap: function (enabled)');
+  assert.ok(startIdx > 0 && endIdx > startIdx, 'game-patcher.js must expose leaveTown before setAutoMap');
+  const snippet = `({ ${patcherSrc.slice(startIdx, endIdx).trim().replace(/,$/, '')} })`;
+
+  let enCalls = 0;
+  let onCalls = 0;
+  const ctx = {
+    o: { fac: 'wudang', mode: 'farm', autoMap: false },
+    l: { town: true, dg: null, tower: null, deadT: 0, trongThuong: false, tpCd: 0 },
+    en: () => { enCalls += 1; },
+    On: () => { onCalls += 1; return Promise.resolve(); },
+    localEquipmentSourceActive: () => true,
+    localRewardBusy: false,
+    localRewardPending: () => false,
+    window: { localGameStorage: { frozen: false } }
+  };
+  const actions = vm.runInNewContext(snippet, ctx);
+
+  // When dead or tpCd > 0 -> do not call en()
+  ctx.l.deadT = 2;
+  assert.deepEqual({ ...actions.leaveTown() }, { ok: false, reason: 'cooldown_or_dead' });
+  assert.equal(enCalls, 0);
+  ctx.l.deadT = 0;
+  ctx.l.tpCd = 0.2;
+  assert.deepEqual({ ...actions.leaveTown() }, { ok: false, reason: 'cooldown_or_dead' });
+  assert.equal(enCalls, 0);
+  ctx.l.tpCd = 0;
+
+  // When storage frozen -> busy
+  ctx.window.localGameStorage.frozen = true;
+  assert.deepEqual({ ...actions.leaveTown() }, { ok: false, reason: 'busy' });
+  assert.equal(enCalls, 0);
+  ctx.window.localGameStorage.frozen = false;
+
+  // selectZone must block map-start when serverAuth && l.town
+  assert.deepEqual({ ...actions.selectZone(10, 0, false) }, { ok: false, reason: 'in_town' });
+  assert.equal(onCalls, 0);
+
+  // Ready in town -> leaveTown calls en()
+  assert.deepEqual({ ...actions.leaveTown() }, { ok: true, left: true });
+  assert.equal(enCalls, 1);
+
+  // Not in town -> leaveTown is a no-op
+  ctx.l.town = false;
+  assert.deepEqual({ ...actions.leaveTown() }, { ok: true, left: false, reason: 'not_in_town' });
+  assert.equal(enCalls, 1);
+
+  // Verify autopilot-template.js runs town exit before isSmartMap / isAutoLevel / fixed map
+  const apSrc = fs.readFileSync(path.join(process.cwd(), 'src/inject/autopilot-template.js'), 'utf8');
+  const townIdx = apSrc.indexOf('const inTownNow = Boolean(live?.town');
+  const smartIdx = apSrc.indexOf('const isSmartMap = Boolean(ap.farmSmartMap)');
+  assert.ok(townIdx > 0 && smartIdx > townIdx, 'autopilot must handle inTownNow before isSmartMap/isAutoLevel/fixed map');
+  assert.ok(apSrc.includes('actions.leaveTown()'), 'autopilot must call actions.leaveTown()');
+  assert.ok(apSrc.includes("document.getElementById('bBack')"), 'autopilot must fallback to #bBack');
+});

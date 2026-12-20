@@ -817,7 +817,9 @@ export class Coordinator extends EventEmitter {
             this._log(accountId, 'Cửa sổ hiển thị đã đóng -> tự động chạy lại chế độ ẩn (Headless)');
             this._emitState();
             setTimeout(() => {
-              this.startAccount(accountId, { bypassStagger: true }).catch(() => {});
+              if (!this.manualPausedIds.has(accountId) && rt.status === 'STOPPED') {
+                this.startAccount(accountId, { bypassStagger: true }).catch(() => {});
+              }
             }, 1800);
           } else {
             rt.effectiveProxyGroupId = '';
@@ -826,6 +828,24 @@ export class Coordinator extends EventEmitter {
           }
         }
       });
+    } catch (err) {
+      rt.visibleHandle = null;
+      if (rt.status === 'PAUSED_VISIBLE') {
+        rt.status = 'STOPPED';
+        rt.phase = 'OFFLINE';
+        rt.error = err?.message || 'Lỗi mở cửa sổ Xem';
+        if (!wasRunning) rt.effectiveProxyGroupId = '';
+        this._log(accountId, `⚠️ Không thể mở cửa sổ Xem (${rt.error})`, 'error');
+        this._emitState();
+        if (wasRunning && !this.manualPausedIds.has(accountId)) {
+          setTimeout(() => {
+            if (!this.manualPausedIds.has(accountId) && rt.status === 'STOPPED') {
+              this.startAccount(accountId, { bypassStagger: true }).catch(() => {});
+            }
+          }, 1500);
+        }
+      }
+      throw err;
     } finally {
       this._openingVisibleIds.delete(accountId);
     }

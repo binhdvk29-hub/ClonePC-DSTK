@@ -195,6 +195,9 @@ export function buildVisibleLaunchArgs({
     '--disable-breakpad',
     '--disable-hang-monitor',
     '--disable-popup-blocking',
+    '--disable-renderer-backgrounding',
+    '--disable-background-timer-throttling',
+    '--disable-backgrounding-occluded-windows',
     '--metrics-recording-only',
     '--no-pings',
     '--renderer-process-limit=1',
@@ -442,6 +445,8 @@ export class BrowserPoolManager {
     this.getSettings = settingsGetter;
     this.maxTabsPerBrowser = maxTabsPerBrowser;
     this.instances = [];
+    this._activeVisibleProcs = new Set();
+    this._activeVisibleDirs = new Set();
     this._launchLock = Promise.resolve();
     this._lastMemCheckAt = 0;
     this._lastMemStats = { totalPrivateMb: 0, totalWorkingSetMb: 0, processCount: 0 };
@@ -465,10 +470,14 @@ export class BrowserPoolManager {
 
       const activePids = forceAll
         ? []
-        : this.instances
-          .filter((b) => b.isAlive() && b.proc?.pid)
-          .map((b) => Number(b.proc.pid))
-          .filter((n) => n > 0);
+        : [
+          ...this.instances
+            .filter((b) => b.isAlive() && b.proc?.pid)
+            .map((b) => Number(b.proc.pid)),
+          ...[...this._activeVisibleProcs]
+            .filter((p) => p && p.exitCode === null && p.pid)
+            .map((p) => Number(p.pid))
+        ].filter((n) => n > 0);
       const pidList = activePids.length > 0 ? `@(${activePids.join(',')})` : '@()';
 
       const ps = [
@@ -617,11 +626,12 @@ export class BrowserPoolManager {
   cleanupStaleProfiles() {
     try {
       if (!fs.existsSync(this.profilesDir)) return;
-      const activeDirs = new Set(
-        this.instances
+      const activeDirs = new Set([
+        ...this.instances
           .filter((b) => b.isAlive() && b.userDataDir)
-          .map((b) => path.resolve(b.userDataDir).toLowerCase())
-      );
+          .map((b) => path.resolve(b.userDataDir).toLowerCase()),
+        ...[...this._activeVisibleDirs].map((d) => path.resolve(d).toLowerCase())
+      ]);
       for (const entry of fs.readdirSync(this.profilesDir, { withFileTypes: true })) {
         if (!entry.isDirectory()) continue;
         if (!entry.name.startsWith('pool-') && !entry.name.startsWith('inspect-')) continue;
@@ -922,7 +932,13 @@ export class BrowserPoolManager {
     });
 
     const proc = spawn(exePath, args, { stdio: 'ignore', windowsHide: false });
-    proc.once('exit', cleanupInspectProfile);
+    this._activeVisibleProcs.add(proc);
+    this._activeVisibleDirs.add(userDataDir);
+    proc.once('exit', () => {
+      this._activeVisibleProcs.delete(proc);
+      this._activeVisibleDirs.delete(userDataDir);
+      cleanupInspectProfile();
+    });
 
     const wsUrl = await waitForCdpWsUrl(port, 20000).catch((err) => {
       if (onLog) onLog(`⚠️ Cửa sổ Xem không kết nối được CDP (${err.message}), chuyển sang mở trực tiếp.`, 'warn');
@@ -948,7 +964,11 @@ export class BrowserPoolManager {
         needsAuth: false
       });
       const fbProc = spawn(exePath, fbArgs, { stdio: 'ignore', windowsHide: false });
+      this._activeVisibleProcs.add(fbProc);
+      this._activeVisibleDirs.add(fallbackDir);
       fbProc.once('exit', () => {
+        this._activeVisibleProcs.delete(fbProc);
+        this._activeVisibleDirs.delete(fallbackDir);
         try { fs.rmSync(fallbackDir, { recursive: true, force: true }); } catch {}
       });
       return fbProc;

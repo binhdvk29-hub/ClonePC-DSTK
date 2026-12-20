@@ -83,6 +83,12 @@ test('patchGameScriptSource patches real volamidle.vn game.js cleanly when avail
   const patched = patchGameScriptSource(raw);
   assert.equal(patched.includes('window.__VLM_GAME_STATE__'), true);
   assert.equal(patched.includes('__vlmTowerKiteStep'), true);
+  assert.equal(patched.includes('__vlmGetTowerArena'), true);
+  assert.equal(patched.includes('__vlmBlockTowerMount'), true);
+  assert.equal(patched.includes('__vlmOrbitTowerActive'), true);
+  assert.equal(patched.includes('!__vlmBlockTowerMount() && Ka(!0, !0)'), true);
+  assert.equal(patched.includes('S3() && !__vlmBlockTowerMount()'), true);
+  assert.equal(patched.includes('__vlmTowerKiteStep(A);\n  ($1() && Ah(A),'), true);
   assert.equal(patched.includes('boss3tier'), true);
   new vm.Script(patched, { filename: 'game.patched.js' });
 });
@@ -941,4 +947,42 @@ test('leaveTown exits town cleanly and selectZone blocks map-start in town under
   assert.ok(townIdx > 0 && smartIdx > townIdx, 'autopilot must handle inTownNow before isSmartMap/isAutoLevel/fixed map');
   assert.ok(apSrc.includes('actions.leaveTown()'), 'autopilot must call actions.leaveTown()');
   assert.ok(apSrc.includes("document.getElementById('bBack')"), 'autopilot must fallback to #bBack');
+});
+
+test('Tower kite anti-lag guard, visible inspector anti-backgrounding flags, and openVisible failure recovery', async () => {
+  const apSrc = fs.readFileSync(path.join(process.cwd(), 'src/inject/autopilot-template.js'), 'utf8');
+  assert.ok(apSrc.includes("live?.inTower && ap.towerKiteMode !== 'off'"), 'checkAntiLagCorner must skip all tower kite modes');
+
+  const visArgs = buildVisibleLaunchArgs({
+    port: 9222,
+    userDataDir: 'C:/tmp/inspect-test',
+    gameUrl: 'https://volamidle.vn/',
+    proxyGroup: null,
+    needsAuth: false
+  });
+  assert.ok(visArgs.includes('--disable-renderer-backgrounding'));
+  assert.ok(visArgs.includes('--disable-background-timer-throttling'));
+  assert.ok(visArgs.includes('--disable-backgrounding-occluded-windows'));
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clone-pc-vis-err-'));
+  const store = new ConfigStore(dir);
+  store.load();
+  const acc1 = store.upsertAccount({ username: 'u1', password: 'p1', role: 'MAIN' });
+  const acc2 = store.upsertAccount({ username: 'u2', password: 'p2', role: 'CLONE' });
+  const coordinator = new Coordinator(store);
+  try {
+    const rt2 = coordinator._getRuntime(acc2.id);
+    rt2.status = 'RUNNING';
+    rt2.phase = 'IN_GAME';
+    coordinator.pool.launchVisibleWindow = async () => {
+      throw new Error('spawn failed');
+    };
+    await assert.rejects(() => coordinator.openVisibleInspector(acc1.id), /spawn failed/);
+    assert.equal(coordinator._getRuntime(acc1.id).status, 'STOPPED');
+    assert.equal(coordinator._getRuntime(acc1.id).phase, 'OFFLINE');
+    assert.equal(coordinator._getRuntime(acc2.id).status, 'RUNNING');
+  } finally {
+    await coordinator.stopAll().catch(() => {});
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

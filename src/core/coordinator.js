@@ -652,6 +652,29 @@ export class Coordinator extends EventEmitter {
     return this._enqueueStaggered(launchFn, acc.proxyGroupId || 'direct');
   }
 
+  async reloadAccount(accountId) {
+    const acc = this.store.getAccount(accountId);
+    if (!acc) throw new Error('Không tìm thấy tài khoản');
+    const rt = this._getRuntime(accountId);
+    if (rt.status === 'PAUSED_VISIBLE' && rt.visibleHandle) {
+      await rt.visibleHandle.evaluate('location.reload()', false, 5000).catch(() => {});
+      this._log(accountId, `🔄 Đã tải lại cửa sổ Xem [${acc.charName || acc.username}]`);
+      this._emitState();
+      return { ok: true, mode: 'visible' };
+    }
+    if (rt.page && ['RUNNING', 'LOGGING_IN', 'TRANSFERRING'].includes(rt.status)) {
+      rt.autoInstalled = false;
+      rt.loadingSince = Date.now();
+      rt.lastReloadAt = Date.now();
+      await rt.page.send('Page.reload', { ignoreCache: false }).catch(() => {});
+      this._log(accountId, `🔄 Đã tải lại tab [${acc.charName || acc.username}] theo yêu cầu`);
+      this._emitState();
+      return { ok: true, mode: 'headless' };
+    }
+    await this.startAccount(accountId, { bypassStagger: true });
+    return { ok: true, mode: 'start' };
+  }
+
   async stopAccount(accountId, { gracefulLogout = false, allowUyThac = true, manualPause = false, preserveVisiblePaused = false } = {}) {
     const rt = this._getRuntime(accountId);
     const acc = this.store.getAccount(accountId);

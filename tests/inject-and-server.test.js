@@ -1099,3 +1099,25 @@ test('Auto mail claim, proxy captain 2-tier routing, and humanized transfer note
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('LBDT ignores o.autoLdt===false, escapes tower when needed, and UI/API support reload & Mail autoClaimMail', () => {
+  const gpSrc = fs.readFileSync(path.join(process.cwd(), 'src/inject/game-patcher.js'), 'utf8');
+  assert.equal(gpSrc.includes('auto_ldt_off'), false);
+  assert.ok(gpSrc.includes('const dtCanUseLdt = (o.lvl >= minDtLv) && (ldtCount > 0) && (ldtUsed < ldtCap) && (dtToday < dtHardCap);'));
+
+  const apSrc = fs.readFileSync(path.join(process.cwd(), 'src/inject/autopilot-template.js'), 'utf8');
+  assert.ok(apSrc.includes("if (typeof c.autoUseLdt === 'boolean') out.autoUseLdt = c.autoUseLdt;"));
+  assert.ok(apSrc.includes('const needMoreLdt = Boolean('));
+  assert.ok(apSrc.includes('if (needMoreLdt) {'));
+
+  const htmlSrc = fs.readFileSync(path.join(process.cwd(), 'src/ui/index.html'), 'utf8');
+  assert.ok(htmlSrc.includes('id="btnRowReload"'));
+  assert.ok(htmlSrc.includes('id="btnReloadApp"'));
+
+  const uiSrc = fs.readFileSync(path.join(process.cwd(), 'src/ui/app.js'), 'utf8');
+  assert.ok(uiSrc.includes('id="tAutoClaimMail"'));
+  assert.ok(uiSrc.includes('data-act="reload-acc"'));
+
+  const srvSrc = fs.readFileSync(path.join(process.cwd(), 'src/server/dashboard-server.js'), 'utf8');
+  assert.ok(srvSrc.includes('(start|stop|reload|visible|transfer|push-auto|scan-name)'));
+});

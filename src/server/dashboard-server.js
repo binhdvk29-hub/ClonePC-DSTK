@@ -367,12 +367,13 @@ export function createDashboardServer({ store, coordinator, shutdownToken = '', 
         return sendJson(res, 200, { ok: true, results });
       }
 
-      const accActionMatch = p.match(/^\/api\/accounts\/([^/]+)\/(start|stop|visible|transfer|push-auto|scan-name)$/);
+      const accActionMatch = p.match(/^\/api\/accounts\/([^/]+)\/(start|stop|reload|visible|transfer|push-auto|scan-name)$/);
       if (m === 'POST' && accActionMatch) {
         const id = decodeURIComponent(accActionMatch[1]);
         const action = accActionMatch[2];
         if (action === 'start') await coordinator.startAccount(id, { bypassStagger: true });
         else if (action === 'stop') await coordinator.stopAccount(id, { manualPause: true });
+        else if (action === 'reload') await coordinator.reloadAccount(id);
         else if (action === 'visible') await coordinator.openVisibleInspector(id);
         else if (action === 'transfer') {
           const resTransfer = await coordinator.runTransferForAccount(id, { manual: true });

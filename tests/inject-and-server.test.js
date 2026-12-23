@@ -1051,3 +1051,51 @@ test('startAssassin and startBoat run directly outside quest mode and respect gu
   assert.ok(apSrc.includes('body.u2m:not(.mob) #app'));
   assert.equal(apSrc.includes('body.u2m #app'), false);
 });
+
+test('Auto mail claim, proxy captain 2-tier routing, and humanized transfer notes work cleanly', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clone-pc-captain-'));
+  try {
+    const store = new ConfigStore(dir);
+    store.load();
+    const px = store.upsertProxyGroup({ name: 'PX-1', rawProxy: 'socks5://1.2.3.4:1080' });
+    const main = store.upsertAccount({ username: 'main_acc', password: '1', role: 'MAIN', charName: 'MainHero' });
+    const cap = store.upsertAccount({ username: 'cap_acc', password: '1', role: 'CLONE', proxyGroupId: px.id, charName: 'CaptainHero' });
+    const mem = store.upsertAccount({
+      username: 'mem_acc',
+      password: '1',
+      role: 'CLONE',
+      proxyGroupId: px.id,
+      charName: 'MemberHero',
+      transferConfig: { routeMode: 'PROXY_CAPTAIN' }
+    });
+    assert.equal(main.autoConfig.autoClaimMail, true);
+    assert.equal(mem.transferConfig.routeMode, 'PROXY_CAPTAIN');
+    assert.equal(mem.transferConfig.captainAutoForward, false);
+    assert.equal(mem.transferConfig.humanizeTransfer, true);
+
+    store.upsertProxyGroup({ id: px.id, captainAccountId: cap.id });
+    assert.equal(store.listProxyGroups().find((g) => g.id === px.id).captainAccountId, cap.id);
+    assert.equal(store.listProxyGroups().find((g) => g.id === px.id).proxyUrl, 'socks5://1.2.3.4:1080');
+
+    const coord = new Coordinator(store);
+    assert.equal(coord._isProxyCaptain(cap)?.id, px.id);
+    assert.equal(coord._isProxyCaptain(mem), null);
+    assert.equal(coord._resolveTargetMainCharName(mem), 'CaptainHero');
+    assert.equal(coord._resolveTargetMainCharName(cap), 'MainHero');
+
+    // Deleting captain clears captainAccountId
+    store.deleteAccount(cap.id);
+    assert.equal(store.listProxyGroups().find((g) => g.id === px.id).captainAccountId, '');
+
+    const apSrc = fs.readFileSync(path.join(process.cwd(), 'src/inject/autopilot-template.js'), 'utf8');
+    assert.ok(apSrc.includes('async function checkAutoClaimMail()'));
+    assert.ok(apSrc.includes('autoClaimMail: true'));
+    const trSrc = fs.readFileSync(path.join(process.cwd(), 'src/inject/transfer-mail-market.js'), 'utf8');
+    assert.equal(trSrc.includes('PC Funnel'), false);
+    assert.ok(trSrc.includes('pickHumanMailNote'));
+    const coordSrc = fs.readFileSync(path.join(process.cwd(), 'src/core/coordinator.js'), 'utf8');
+    assert.equal(coordSrc.includes('PC Funnel'), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

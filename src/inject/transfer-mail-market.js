@@ -7,27 +7,52 @@
  *   POST /api/mail/<id>/claim  { slot }
  */
 
+const HUMAN_MAIL_NOTES = [
+  'gửi đồ',
+  'cất hộ',
+  'gom đồ',
+  'nhờ giữ',
+  'trả đồ',
+  'gửi ít knb',
+  'đồ dư',
+  'đưa trước',
+  'gửi tạm',
+  'nhờ cầm'
+];
+
+export function pickHumanMailNote(rng = Math.random) {
+  if (rng() < 0.4) return '';
+  return HUMAN_MAIL_NOTES[Math.floor(rng() * HUMAN_MAIL_NOTES.length)];
+}
+
 export function buildCloneSendMailScript({
   targetMainCharName,
   keepKnb = 0,
   sendKnbThreshold = 1000,
   categories = ['knb'],
-  note = 'Auto PC DSTK'
+  note = undefined,
+  humanize = true,
+  maxItems = 20
 }) {
   const target = JSON.stringify(String(targetMainCharName || '').trim());
   const cats = JSON.stringify(Array.isArray(categories) ? categories : ['knb']);
-  const noteStr = JSON.stringify(String(note || 'Auto PC DSTK').slice(0, 80));
+  const finalNote = note !== undefined ? String(note || '') : pickHumanMailNote();
+  const noteStr = JSON.stringify(finalNote.slice(0, 80));
   const keepNum = Math.max(0, Number(keepKnb) || 0);
   const threshNum = Math.max(1, Number(sendKnbThreshold) || 1000);
+  const maxItemsNum = Math.max(1, Math.min(20, Math.floor(Number(maxItems) || 20)));
+  const humFlag = humanize ? 'true' : 'false';
 
   return `(async function () {
   var targetName = ${target};
-  if (!targetName) return { ok: false, skipped: true, error: 'Chưa cấu hình tên nhân vật Main nhận thư' };
+  if (!targetName) return { ok: false, skipped: true, error: 'Chưa cấu hình tên nhân vật nhận thư' };
   if (window.localGameStorage && window.localGameStorage.frozen) {
     return { ok: false, skipped: true, error: 'Storage đang khóa (frozen)' };
   }
   var slot = Number(localStorage.getItem('jxidle_slot') || 0) || 0;
   var cats = ${cats};
+  var humanize = ${humFlag};
+  var maxItems = ${maxItemsNum};
   var wantKnb = cats.indexOf('knb') >= 0;
   var wantGold = cats.indexOf('gold') >= 0 || cats.indexOf('bac') >= 0;
   var wantItems = cats.some(function (c) { return c !== 'knb' && c !== 'gold' && c !== 'bac'; });
@@ -47,12 +72,15 @@ export function buildCloneSendMailScript({
     var curGold = Math.max(0, Number(charObj.gold) || 0);
 
     var sendKnb = 0;
-    if (wantKnb && curKnb - ${keepNum} >= ${threshNum}) {
-      sendKnb = Math.floor(curKnb - ${keepNum});
+    var extraKeep = humanize ? (15 + Math.floor(Math.random() * 106)) : 0;
+    if (wantKnb && curKnb - (${keepNum} + extraKeep) >= ${threshNum}) {
+      var rawSend = Math.floor(curKnb - ${keepNum} - extraKeep);
+      sendKnb = (humanize && rawSend >= 100) ? Math.floor(rawSend / 10) * 10 : rawSend;
     }
     var sendGold = 0;
     if (wantGold && curGold >= 100000) {
-      sendGold = Math.floor(curGold);
+      var rawGold = humanize ? Math.floor((curGold - (10000 + Math.floor(Math.random() * 40000))) / 1000) * 1000 : Math.floor(curGold);
+      sendGold = rawGold >= 100000 ? rawGold : 0;
     }
 
     var itemUids = [];
@@ -67,7 +95,7 @@ export function buildCloneSendMailScript({
         if (typeof it.uid === 'number' || (typeof it.uid === 'string' && it.uid)) {
           itemUids.push(it.uid);
         }
-        if (itemUids.length >= 20) break;
+        if (itemUids.length >= maxItems) break;
       }
     }
 
@@ -102,9 +130,13 @@ export function buildCloneSendMailScript({
 })();`;
 }
 
-export function buildMainClaimMailScript() {
+export function buildMainClaimMailScript({ humanize = true, maxPerCall = 20 } = {}) {
+  const humFlag = humanize ? 'true' : 'false';
+  const maxNum = Math.max(1, Math.min(50, Math.floor(Number(maxPerCall) || 20)));
   return `(async function () {
   var slot = Number(localStorage.getItem('jxidle_slot') || 0) || 0;
+  var humanize = ${humFlag};
+  var maxPerCall = ${maxNum};
   async function apiJson(url, opts) {
     var res = await fetch(url, Object.assign({ credentials: 'same-origin', cache: 'no-store' }, opts || {}));
     var data = null;
@@ -112,15 +144,19 @@ export function buildMainClaimMailScript() {
     if (!res.ok) throw new Error((data && data.error) || ('HTTP ' + res.status));
     return data || {};
   }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
   try {
     var box = await apiJson('/api/mail?slot=' + encodeURIComponent(slot));
     var inbox = box.inbox || box;
     var msgs = Array.isArray(inbox.messages) ? inbox.messages : (Array.isArray(box.messages) ? box.messages : []);
     var claimed = 0;
-    for (var i = 0; i < msgs.length; i++) {
+    for (var i = 0; i < msgs.length && claimed < maxPerCall; i++) {
       var m = msgs[i];
       if (!m || m.claimed || m.claimedAt || m.status === 'claimed') continue;
+      if (humanize && claimed > 0) {
+        await sleep(1200 + Math.floor(Math.random() * 2300));
+      }
       try {
         await apiJson('/api/mail/' + encodeURIComponent(m.id) + '/claim', {
           method: 'POST',

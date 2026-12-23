@@ -136,6 +136,7 @@ export function defaultAutoConfig(role = 'CLONE') {
     autoFinishStuckDt: false,
     autoBuyKnbQty: 0,
     autoRewards: true,
+    autoClaimMail: true,
     farmAutoByLevel: true,
     farmSmartMap: false,
     farmZone: 0,
@@ -228,6 +229,7 @@ export function compactFarmPreset() {
     autoFinishStuckDt: false,
     autoBuyKnbQty: 0,
     autoRewards: true,
+    autoClaimMail: true,
     farmAutoByLevel: true,
     farmSmartMap: false,
     farmZone: 0,
@@ -278,6 +280,9 @@ export function defaultTransferConfig() {
   return {
     enabled: true,
     mode: 'MAIL', // 'MAIL' (recommended, zero snipe risk) | 'MARKET'
+    routeMode: 'DIRECT_MAIN', // 'DIRECT_MAIN' | 'PROXY_CAPTAIN'
+    captainAutoForward: false,
+    humanizeTransfer: true,
     targetMainCharName: '',
     keepKnb: 0,
     sendKnbThreshold: 1000,
@@ -336,6 +341,7 @@ export function defaultDirectProxyGroup() {
     proxyUrl: '',
     username: '',
     password: '',
+    captainAccountId: '',
     maxOnline: MAX_ACCOUNTS_PER_IP,
     notes: 'Mạng trực tiếp của máy PC (tối đa 2 acc online cùng lúc / IP).'
   };
@@ -433,7 +439,11 @@ export function normalizeAccount(raw = {}, existing = null) {
   const mergedAuto = { ...baseAuto, ...(raw.autoConfig || {}) };
   delete mergedAuto._fromInGameSync;
   delete mergedAuto._forcePushTgd;
-  mergedAuto.theGiaoDich = Boolean(mergedAuto.theGiaoDich);
+  mergedAuto.autoClaimMail = mergedAuto.autoClaimMail !== false;
+  const mergedTransfer = { ...baseTransfer, ...(raw.transferConfig || {}) };
+  mergedTransfer.routeMode = mergedTransfer.routeMode === 'PROXY_CAPTAIN' ? 'PROXY_CAPTAIN' : 'DIRECT_MAIN';
+  mergedTransfer.captainAutoForward = Boolean(mergedTransfer.captainAutoForward);
+  mergedTransfer.humanizeTransfer = mergedTransfer.humanizeTransfer !== false;
   mergedAuto.theGiaoDichPendingPush = Boolean(mergedAuto.theGiaoDichPendingPush);
   mergedAuto.thapAfterMode = normalizeTowerMode(mergedAuto.thapAfterMode, 'AUTO');
   mergedAuto.doiNguyenLieu = normalizeDoiNguyenLieu(mergedAuto.doiNguyenLieu);
@@ -490,7 +500,7 @@ export function normalizeAccount(raw = {}, existing = null) {
     enabled: raw.enabled !== undefined ? Boolean(raw.enabled) : (existing?.enabled ?? true),
     notes: String(raw.notes ?? existing?.notes ?? '').trim(),
     autoConfig: mergedAuto,
-    transferConfig: { ...baseTransfer, ...(raw.transferConfig || {}) },
+    transferConfig: mergedTransfer,
     stats: {
       totalGoldSent: Number(raw.stats?.totalGoldSent ?? existing?.stats?.totalGoldSent ?? 0),
       totalKnbSent: Number(raw.stats?.totalKnbSent ?? existing?.stats?.totalKnbSent ?? 0),
@@ -709,6 +719,7 @@ export class ConfigStore {
           ...g,
           type: g.type || (g.id === 'direct' ? 'direct' : 'proxy'),
           autoPool: g.type === 'wireguard' ? (g.autoPool !== false) : Boolean(g.autoPool),
+          captainAccountId: String(g.captainAccountId || '').trim(),
           wgConfig: g.wgConfig || null,
           maxOnline: Math.max(1, Math.min(MAX_ACCOUNTS_PER_IP, Number(g.maxOnline || MAX_ACCOUNTS_PER_IP)))
         })),
@@ -836,6 +847,7 @@ export class ConfigStore {
         password: '',
         wgConfig,
         autoPool: input.autoPool !== undefined ? Boolean(input.autoPool) : (existing ? existing.autoPool !== false : true),
+        captainAccountId: input.captainAccountId !== undefined ? String(input.captainAccountId || '').trim() : String(existing?.captainAccountId || '').trim(),
         maxOnline,
         notes: String(input.notes ?? existing?.notes ?? '').trim()
       };
@@ -869,6 +881,7 @@ export class ConfigStore {
         username: input.username !== undefined ? String(input.username).trim() : parsed.username,
         password: input.password !== undefined ? String(input.password) : parsed.password,
         autoPool: isDirect ? false : (input.autoPool !== undefined ? Boolean(input.autoPool) : (existing ? Boolean(existing.autoPool) : true)),
+        captainAccountId: input.captainAccountId !== undefined ? String(input.captainAccountId || '').trim() : String(existing?.captainAccountId || '').trim(),
         maxOnline,
         notes: String(input.notes ?? existing?.notes ?? '').trim()
       };
@@ -1009,6 +1022,9 @@ export class ConfigStore {
 
   deleteAccount(id) {
     this.data.accounts = this.data.accounts.filter((a) => a.id !== id);
+    for (const g of this.data.proxyGroups) {
+      if (g.captainAccountId === id) g.captainAccountId = '';
+    }
     const snap = this.sessionFilePath(id);
     if (fs.existsSync(snap)) {
       try { fs.unlinkSync(snap); } catch {}

@@ -475,10 +475,12 @@ function renderTableAndSummary() {
 
       const knbTodayRow = acc.stats?.dailyDate === vnDate ? (Number(acc.stats?.knbSentToday) || 0) : 0;
       const itemsTodayRow = acc.stats?.dailyDate === vnDate ? (Number(acc.stats?.itemsSentToday) || 0) : 0;
+      const isCaptain = (state.proxyGroups || []).some((g) => g.captainAccountId && g.captainAccountId === acc.id);
+      const captainBadge = isCaptain ? '<span class="tag-vpn" title="Đội trưởng nhóm Proxy (Trung gian nhận thư)">👑 ĐT</span>' : '';
       return `<tr class="${rowCls}" data-acc-id="${esc(acc.id)}">
         <td class="c"><input type="checkbox" data-act="toggle-enabled" data-id="${esc(acc.id)}" ${acc.enabled ? 'checked' : ''} title="Bật/tắt chạy tự động" /></td>
         <td><span class="drag-grip" title="Kéo thả để sắp xếp thứ tự">⋮⋮</span>${savedIdx + 1}</td>
-        <td class="col-name" title="${esc(acc.username)}${sectFullTitle ? ` · ${esc(sectFullTitle)}` : ''}${transferTarget}">${acc.role === 'MAIN' ? '<span class="tag-main">MAIN</span>' : ''}<span class="dot ${st.dot}"></span><span class="acc-char-link" title="Nhấp đúp vào tên nhân vật để mở cửa sổ xem thực tế">${esc(displayName)}</span>${lvBadge}${sectBadge}${subUser}</td>
+        <td class="col-name" title="${esc(acc.username)}${sectFullTitle ? ` · ${esc(sectFullTitle)}` : ''}${transferTarget}">${acc.role === 'MAIN' ? '<span class="tag-main">MAIN</span>' : ''}${captainBadge}<span class="dot ${st.dot}"></span><span class="acc-char-link" title="Nhấp đúp vào tên nhân vật để mở cửa sổ xem thực tế">${esc(displayName)}</span>${lvBadge}${sectBadge}${subUser}</td>
         <td title="${esc(ipName)}">${isVpn ? `<span class="tag-vpn">${esc(ipName)}</span>` : esc(ipName)}${keepPin}</td>
         <td class="${rt.error ? 'st-r' : st.cls}" title="${esc(rt.error || st.label)}">${rt.error ? `lỗi: ${esc(rt.error)}` : esc(st.label)}</td>
         <td class="n">${fmtNum(rt.knb)}</td>
@@ -577,6 +579,7 @@ function captureActiveTabIntoDraft() {
       ck('aWb', 'doWeeklyBoss'); ac.wb = ac.doWeeklyBoss;
       ck('aWbHk', 'doWorldBossHk');
       ck('aDungDhb', 'autoRewards'); ac.dungDaiHongBao = ac.autoRewards;
+      ck('aClaimMail', 'autoClaimMail');
       ck('aTtl', 'autoUseTt'); ac.ttl = ac.autoUseTt;
       ck('aTtlMua', 'autoBuyTt'); ac.ttlMua = ac.autoBuyTt;
       ck('aTt2', 'autoUseTtsp'); ac.tt2 = ac.autoUseTtsp;
@@ -645,6 +648,12 @@ function captureActiveTabIntoDraft() {
     } else if (activeTab === 'mail') {
       const tEn = document.getElementById('tEnabled');
       if (tEn) tc.enabled = Boolean(tEn.checked);
+      const tRm = document.getElementById('tRouteMode');
+      if (tRm) tc.routeMode = tRm.value === 'PROXY_CAPTAIN' ? 'PROXY_CAPTAIN' : 'DIRECT_MAIN';
+      const tCaf = document.getElementById('tCaptainAutoForward');
+      if (tCaf) tc.captainAutoForward = Boolean(tCaf.checked);
+      const tHum = document.getElementById('tHumanize');
+      if (tHum) tc.humanizeTransfer = Boolean(tHum.checked);
       const tAf = document.getElementById('tAfterDaily');
       if (tAf) tc.transferAfterDaily = Boolean(tAf.checked);
       const tMn = document.getElementById('tMainName');
@@ -840,6 +849,7 @@ function renderAutoTab(body, acc) {
         <label class="ck"><input type="checkbox" id="aWb" ${ac.doWeeklyBoss ? 'checked' : ''} /> 🐉 Boss Tuần</label>
         <label class="ck"><input type="checkbox" id="aWbHk" ${ac.doWorldBossHk !== false ? 'checked' : ''} /> ⚔️ Boss Hoàng Kim Thế Giới (12:00 &amp; 20:00)</label>
         <label class="ck"><input type="checkbox" id="aDungDhb" ${ac.autoRewards !== false ? 'checked' : ''} /> 🧧 Tự mở Hồng Bao / Đại Hồng Bao &amp; nhận Thành tựu</label>
+        <label class="ck"><input type="checkbox" id="aClaimMail" ${ac.autoClaimMail !== false ? 'checked' : ''} /> 📬 Tự động nhận thư (quà hoạt động &amp; thư gửi đến)</label>
         <div class="form-row"><span class="lbl">Đổi KNB ngày (Bạc):</span><input type="number" id="aKnbMua" min="0" max="1000" value="${ac.autoBuyKnbQty ?? ac.knbMua ?? 0}" style="width:85px" /> <span class="note" style="margin:0">(0 = tắt)</span></div>
         <div style="border-top:1px dashed #ddd;margin:6px 0 4px;padding-top:5px;">
           <div style="font-weight:600;margin-bottom:3px;">Buff KTC &amp; Tự mua (SL mỗi lần):</div>
@@ -944,9 +954,12 @@ function renderMailTab(body, acc) {
     <fieldset><legend>${acc.role === 'MAIN' ? 'Nhận & Chuyển tiếp Thư · ' : 'Cấu hình dồn Thư về Nick Chính · '}${esc(acc.charName || acc.username)}</legend>
       <div class="grid-2">
         <div>
-          <label class="ck"><input type="checkbox" id="tEnabled" ${tc.enabled !== false ? 'checked' : ''} /> ${acc.role === 'MAIN' ? 'Tự động thu Thư' : 'Tự dồn KNB &amp; vật phẩm qua Thư về Main'}</label>
+          <label class="ck"><input type="checkbox" id="tEnabled" ${tc.enabled !== false ? 'checked' : ''} /> ${acc.role === 'MAIN' ? 'Tự động thu Thư' : 'Tự dồn KNB &amp; vật phẩm qua Thư'}</label>
           <label class="ck"><input type="checkbox" id="tAfterDaily" ${tc.transferAfterDaily !== false ? 'checked' : ''} /> Dồn ngay khi xong HĐ ngày (trước khi Đổi ca / Out)</label>
-          <div class="form-row"><span class="lbl">Tên NV nhận thư:</span><input type="text" id="tMainName" value="${esc(tc.targetMainCharName || '')}" placeholder="${acc.role === 'MAIN' ? 'Trống = chỉ nhận thư từ Clone' : 'Trống = tự lấy Nick Chính'}" style="width:170px" /></div>
+          <div class="form-row"><span class="lbl">Định tuyến:</span><select id="tRouteMode" style="width:210px"><option value="DIRECT_MAIN" ${tc.routeMode !== 'PROXY_CAPTAIN' ? 'selected' : ''}>Gửi thẳng về Nick Chính (Main)</option><option value="PROXY_CAPTAIN" ${tc.routeMode === 'PROXY_CAPTAIN' ? 'selected' : ''}>Qua Đội trưởng nhóm Proxy (Trung gian)</option></select></div>
+          <label class="ck"><input type="checkbox" id="tCaptainAutoForward" ${tc.captainAutoForward ? 'checked' : ''} /> 👑 Đội trưởng tự chuyển tiếp về Main (mặc định tắt — tự bấm Dồn Thư)</label>
+          <label class="ck"><input type="checkbox" id="tHumanize" ${tc.humanizeTransfer !== false ? 'checked' : ''} /> 🧑 Giao dịch tự nhiên (ghi chú đời thường, giữ lẻ KNB, giãn cách 3–8p)</label>
+          <div class="form-row"><span class="lbl">Tên NV nhận thư:</span><input type="text" id="tMainName" value="${esc(tc.targetMainCharName || '')}" placeholder="${acc.role === 'MAIN' ? 'Trống = chỉ nhận thư từ Clone' : 'Trống = tự lấy Đội trưởng / Main'}" style="width:170px" /></div>
           <div class="form-row"><span class="lbl">Chu kỳ kiểm tra (phút):</span><input type="number" id="tInterval" min="10" value="${tc.intervalMinutes || 60}" style="width:85px" /></div>
           <div class="form-row"><span class="lbl">KNB giữ lại:</span><input type="number" id="tKeepKnb" min="0" value="${tc.keepKnb ?? 0}" style="width:85px" /> <span class="note" style="margin:0">Ngưỡng gửi:</span> <input type="number" id="tThresholdKnb" min="0" value="${tc.sendKnbThreshold ?? 1000}" style="width:85px" /></div>
           <div class="form-row" style="margin-top:8px;">
@@ -2233,7 +2246,10 @@ document.getElementById('btnRunBulk').onclick = async () => {
 // Proxy & WireGuard Manager
 function renderProxyListEdit(force = false) {
   const groups = state.proxyGroups || [];
-  const sig = JSON.stringify(groups.map((g) => [g.id, g.name, g.type, g.proxyUrl, g.username, g.maxOnline, g.autoPool, g.socksBridged, g.liveTunnel?.alive, g.liveTunnel?.exitIp, g.liveTunnel?.lastError, g.liveTunnel?.maxOnline]));
+  const sig = JSON.stringify([
+    groups.map((g) => [g.id, g.name, g.type, g.proxyUrl, g.username, g.maxOnline, g.autoPool, g.captainAccountId, g.socksBridged, g.liveTunnel?.alive, g.liveTunnel?.exitIp, g.liveTunnel?.lastError, g.liveTunnel?.maxOnline]),
+    (state.accounts || []).map((a) => [a.id, a.charName, a.username, a.proxyGroupId])
+  ]);
   if (!force && sig === lastProxyEditSig) return;
   lastProxyEditSig = sig;
   const wgGroups = groups.filter((g) => g.type === 'wireguard');
@@ -2254,9 +2270,17 @@ function renderProxyListEdit(force = false) {
       : (isPx
         ? `🌐 <b>${isSocks ? 'SOCKS5' : 'HTTP'}</b> (${esc(g.proxyUrl)})${g.username ? ` · user: ${esc(g.username)}` : ''}${g.autoPool ? ' · <span class="st-g">Auto-Pool</span>' : ' · <span class="st-y">Chỉ gán tay</span>'}${g.socksBridged ? ' · <span class="st-g">Bridge OK</span>' : ''}`
         : 'Mạng trực tiếp PC');
+    const allAccs = state.accounts || [];
+    const sortedForCap = [...allAccs].sort((a, b) => ((a.proxyGroupId === g.id ? 0 : 1) - (b.proxyGroupId === g.id ? 0 : 1)));
+    const capOpts = [`<option value="">-- Không chọn Đội trưởng --</option>`].concat(
+      sortedForCap.map((a) => {
+        const lbl = `${a.charName || a.username}${a.proxyGroupId === g.id ? ' (trong nhóm)' : ''}`;
+        return `<option value="${esc(a.id)}" ${g.captainAccountId === a.id ? 'selected' : ''}>${esc(lbl)}</option>`;
+      })
+    ).join('');
     return `
       <div class="ip-row" style="margin-bottom:4px;">
-        <div><b>${esc(g.name)}</b> <span class="note">[${esc(g.id)}]</span><div class="note" style="margin:0;">${wgLine} — Max ${g.maxOnline}/IP</div></div>
+        <div><b>${esc(g.name)}</b> <span class="note">[${esc(g.id)}]</span><div class="note" style="margin:0;">${wgLine} — Max ${g.maxOnline}/IP</div><div style="margin-top:3px;font-size:11px;">👑 Đội trưởng: <select data-px-captain="${esc(g.id)}" style="font-size:11px;max-width:210px;">${capOpts}</select></div></div>
         <div style="display:flex;gap:4px;flex-wrap:wrap;">
           ${isPx ? `<button type="button" class="sm" data-toggle-scheme="${esc(g.id)}" title="Chuyển giữa HTTP và SOCKS5">🔄 ${isSocks ? 'Sang HTTP' : 'Sang SOCKS5'}</button>` : ''}
           ${isPx ? `<button type="button" class="sm" data-toggle-autopool="${esc(g.id)}" title="Bật/tắt tự động chia đều acc vượt ngưỡng IP Gốc">${g.autoPool ? '✓ Auto-Pool' : '＋ Auto-Pool'}</button>` : ''}
@@ -2351,6 +2375,19 @@ document.getElementById('btnAddProxy').onclick = async () => {
     toast('Đã thêm Proxy mới');
   } catch (err) { alert(err.message); }
 };
+document.getElementById('proxyListEdit').addEventListener('change', async (ev) => {
+  const capGroupId = ev.target?.dataset?.pxCaptain;
+  if (!capGroupId) return;
+  try {
+    const captainAccountId = String(ev.target.value || '').trim();
+    const r = await api('/api/proxies', 'POST', { id: capGroupId, captainAccountId });
+    if (r?.proxyGroup) {
+      state.proxyGroups = (state.proxyGroups || []).map((x) => (x.id === capGroupId ? r.proxyGroup : x));
+    }
+    renderProxyListEdit(true);
+    toast(captainAccountId ? 'Đã gán Đội trưởng nhóm Proxy' : 'Đã bỏ Đội trưởng nhóm Proxy');
+  } catch (err) { alert(err.message); }
+});
 document.getElementById('proxyListEdit').addEventListener('click', async (ev) => {
   const testPxId = ev.target?.dataset?.testPx;
   if (testPxId) {

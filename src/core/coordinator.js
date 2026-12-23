@@ -8,7 +8,7 @@ import { getHeadlessShellMeta, installChromeHeadlessShell } from '../cdp/browser
 import { buildPreloadScript } from '../inject/stealth-loop.js';
 import { buildLoginAndProbeScript, buildCleanLogoutScript, buildScanCharNameScript } from '../inject/login-step.js';
 import { buildAutoPilotInjectScript, buildPushAutoConfigScript, SCRIPT_VER } from '../inject/autopilot-core.js';
-import { buildCloneSendMailScript, buildMainClaimMailScript } from '../inject/transfer-mail-market.js';
+import { buildCloneSendMailScript, buildMainClaimMailScript, pickHumanMailNote } from '../inject/transfer-mail-market.js';
 import { MAX_ACCOUNTS_PER_IP, compactFarmPreset, normalizeSectInfo } from '../config/store.js';
 import {
   AutoWarpManager,
@@ -87,6 +87,7 @@ export class Coordinator extends EventEmitter {
     this._snapshotTimer = null;
     this._memTimer = null;
     this._loginQueuesByGroup = new Map();
+    this._recipientLastMailAt = new Map();
     this._ipCooldownUntil = new Map();
     this._sharedDirectCapHint = null;
     this._lastKickAlertAt = new Map();
@@ -134,6 +135,9 @@ export class Coordinator extends EventEmitter {
         lastSeenAt: null,
         lastTelemetryAt: 0,
         lastTransferAt: null,
+        nextTransferAt: 0,
+        captainRelayHoldUntil: 0,
+        lastMailClaimedAt: 0,
         lastAutoPushAt: 0,
         lastReloadAt: null,
         retryingSince: null,
@@ -390,27 +394,51 @@ export class Coordinator extends EventEmitter {
       .replace(/\s+/g, ' ');
   }
 
+  _isProxyCaptain(acc) {
+    if (!acc || !acc.id) return null;
+    const groups = this.store.listProxyGroups();
+    return groups.find((g) => g.captainAccountId && g.captainAccountId === acc.id) || null;
+  }
+
   _resolveTargetMainCharName(acc) {
     if (!acc) return '';
+    const selfName = acc.charName || this.workers.get(acc.id)?.charName || '';
+    const captainOf = this._isProxyCaptain(acc);
     if (acc.role === 'MAIN') {
       const target = String(acc.transferConfig?.targetMainCharName || '').trim();
       if (!target) return '';
-      const selfName = acc.charName || this.workers.get(acc.id)?.charName || '';
       if (selfName && this._normCharName(target) === this._normCharName(selfName)) {
         return '';
       }
       return target;
     }
-    if (acc.transferConfig?.targetMainCharName) {
-      return acc.transferConfig.targetMainCharName;
-    }
     const accounts = this.store.listAccounts();
+    if (!captainOf && acc.transferConfig?.routeMode === 'PROXY_CAPTAIN') {
+      const effGroupId = this.workers.get(acc.id)?.effectiveProxyGroupId || acc.proxyGroupId || 'direct';
+      const pg = this.store.listProxyGroups().find((g) => g.id === effGroupId) || null;
+      if (pg && pg.captainAccountId && pg.captainAccountId !== acc.id) {
+        const capAcc = accounts.find((a) => a.id === pg.captainAccountId);
+        const capName = capAcc ? (capAcc.charName || this.workers.get(capAcc.id)?.charName || '') : '';
+        if (capName && (!selfName || this._normCharName(capName) !== this._normCharName(selfName))) {
+          return capName;
+        }
+      }
+    }
+    if (acc.transferConfig?.targetMainCharName) {
+      const explicit = String(acc.transferConfig.targetMainCharName).trim();
+      if (selfName && this._normCharName(explicit) === this._normCharName(selfName)) return '';
+      return explicit;
+    }
     if (acc.mainAccountId) {
       const m = accounts.find((a) => a.id === acc.mainAccountId);
-      if (m) return m.charName || this.workers.get(m.id)?.charName || '';
+      const mName = m ? (m.charName || this.workers.get(m.id)?.charName || '') : '';
+      if (mName && (!selfName || this._normCharName(mName) !== this._normCharName(selfName))) return mName;
     }
     const firstMain = accounts.find((a) => a.role === 'MAIN');
-    if (firstMain) return firstMain.charName || this.workers.get(firstMain.id)?.charName || '';
+    if (firstMain) {
+      const fmName = firstMain.charName || this.workers.get(firstMain.id)?.charName || '';
+      if (fmName && (!selfName || this._normCharName(fmName) !== this._normCharName(selfName))) return fmName;
+    }
     return '';
   }
 
@@ -1007,6 +1035,19 @@ export class Coordinator extends EventEmitter {
           clearPendingPush: Boolean(msg.data.clearPendingPush)
         });
       }
+    } else if (msg.type === 'mailClaimed' && msg.data && typeof msg.data === 'object') {
+      const claimed = Number(msg.data.claimed || 0);
+      if (claimed > 0) {
+        rt.lastMailClaimedAt = Date.now();
+        const accMail = this.store.getAccount(accountId);
+        if (this._isProxyCaptain(accMail)) {
+          const holdMin = 15 + Math.floor(Math.random() * 31);
+          rt.captainRelayHoldUntil = Date.now() + holdMin * 60_000;
+          this._log(accountId, `👑 Đội trưởng đã tự nhận ${claimed} thư — giữ đồ/KNB tối thiểu ${holdMin}p trước khi chuyển tiếp`);
+        } else {
+          this._log(accountId, `📬 Tự động nhận ${claimed} thư`);
+        }
+      }
     } else if (msg.type === 'gameState' && msg.data && typeof msg.data === 'object') {
       if (typeof msg.data.luong === 'number' && msg.data.luong > 0) rt.gold = Math.round(msg.data.luong);
       if (typeof msg.data.knb === 'number' && msg.data.knb >= 0) rt.knb = Math.round(msg.data.knb);
@@ -1436,8 +1477,12 @@ export class Coordinator extends EventEmitter {
           Date.now() - rt.startedAt >= 30_000
         ) {
           const intervalMs = Math.max(10, Number(acc.transferConfig.intervalMinutes) || 60) * 60_000;
-          const due = !rt.lastTransferAt || (Date.now() - rt.lastTransferAt >= intervalMs);
+          const humanize = acc.transferConfig.humanizeTransfer !== false;
+          const due = rt.nextTransferAt > 0
+            ? Date.now() >= rt.nextTransferAt
+            : (!rt.lastTransferAt || (Date.now() - rt.lastTransferAt >= intervalMs));
           if (due) {
+            rt.nextTransferAt = Date.now() + Math.round(intervalMs * (humanize ? (0.7 + Math.random() * 0.6) : 1));
             this.runTransferForAccount(accountId).catch(() => {});
           }
         }
@@ -1691,9 +1736,28 @@ export class Coordinator extends EventEmitter {
     }
 
     const isMain = acc.role === 'MAIN';
+    const captainOf = this._isProxyCaptain(acc);
+    const humanize = acc.transferConfig?.humanizeTransfer !== false;
+    const isAutoHuman = !options.manual && humanize;
+    if (!options.manual && captainOf) {
+      if (!acc.transferConfig?.captainAutoForward) {
+        rt.lastTransferAt = Date.now();
+        return { ok: true, skipped: true, reason: 'captain_manual_only', sentKnb: 0, sentItems: 0 };
+      }
+      if (rt.captainRelayHoldUntil > Date.now()) {
+        return { ok: true, skipped: true, reason: 'captain_relay_hold', sentKnb: 0, sentItems: 0 };
+      }
+    }
     const targetChar = this._resolveTargetMainCharName(acc);
     if (!isMain && !targetChar) {
-      return { ok: false, error: 'Chưa xác định được tên nhân vật Chính (Main) nhận Thư' };
+      return { ok: false, error: 'Chưa xác định được tên nhân vật nhận Thư (Main / Đội trưởng)' };
+    }
+    if (isAutoHuman && targetChar) {
+      const normRecip = this._normCharName(targetChar);
+      const prevRecip = this._recipientLastMailAt.get(normRecip);
+      if (prevRecip && (Date.now() - prevRecip.at) < prevRecip.nextGapMs) {
+        return { ok: true, skipped: true, reason: 'recipient_human_spacing', sentKnb: 0, sentItems: 0 };
+      }
     }
 
     rt.transferInProgress = true;
@@ -1701,16 +1765,17 @@ export class Coordinator extends EventEmitter {
     this._emitState();
     try {
       let claimed = 0;
-      if (isMain) {
+      if (isMain || captainOf) {
         try {
-          const claimRes = await rt.page.evaluate(buildMainClaimMailScript(), true, 35000);
+          const claimRes = await rt.page.evaluate(buildMainClaimMailScript({ humanize }), true, 45000);
           claimed = Number(claimRes?.claimed || 0);
           if (claimed > 0) {
-            this._log(accountId, `📬 Nick Chính đã nhận ${claimed} thư tài nguyên từ Clone!`, 'success');
+            rt.lastMailClaimedAt = Date.now();
+            this._log(accountId, `📬 ${isMain ? 'Nick Chính' : 'Đội trưởng'} đã nhận ${claimed} thư tài nguyên!`, 'success');
           }
         } catch {}
-        await new Promise((r) => setTimeout(r, 800));
-        if (!targetChar) {
+        await new Promise((r) => setTimeout(r, isAutoHuman ? (1500 + Math.floor(Math.random() * 2500)) : 800));
+        if (isMain && !targetChar) {
           rt.lastTransferAt = Date.now();
           return {
             ok: true,
@@ -1727,14 +1792,17 @@ export class Coordinator extends EventEmitter {
       let batches = 0;
       let lastRes = null;
       const intervalMs = Math.max(10, Number(acc.transferConfig?.intervalMinutes) || 60) * 60_000;
-      // Up to 5 batches per cycle (50 items max/cycle so tab isn't stuck long)
-      while (batches < 5) {
+      const maxBatches = isAutoHuman ? 2 : 5;
+      while (batches < maxBatches) {
+        const batchMaxItems = isAutoHuman ? (3 + Math.floor(Math.random() * 5)) : 10;
         const res = await rt.page.evaluate(buildCloneSendMailScript({
           targetMainCharName: targetChar,
           keepKnb: acc.transferConfig?.keepKnb ?? 0,
           sendKnbThreshold: acc.transferConfig?.sendKnbThreshold ?? 1000,
           categories: acc.transferConfig?.categories,
-          note: `PC Funnel - ${acc.username}`
+          note: pickHumanMailNote(),
+          humanize: isAutoHuman,
+          maxItems: batchMaxItems
         }), true, 45000);
         lastRes = res;
         if (!res || !res.ok || res.skipped) break;
@@ -1744,33 +1812,49 @@ export class Coordinator extends EventEmitter {
         totalKnb += Number(res.sentKnb || 0);
         totalItems += Number(res.sentItems || 0);
         batches++;
-        if (res.sentItems < 10) break;
-        await new Promise((r) => setTimeout(r, 800));
+        if (res.sentItems < batchMaxItems) break;
+        await new Promise((r) => setTimeout(r, isAutoHuman ? (4000 + Math.floor(Math.random() * 7000)) : 800));
       }
 
       if (lastRes && !lastRes.ok && totalKnb === 0 && totalItems === 0) {
         // Back off 5 minutes on real send failure instead of spamming or recording phantom stats
         rt.lastTransferAt = Date.now() - Math.max(0, intervalMs - 300_000);
+        rt.nextTransferAt = Date.now() + 300_000;
         this._log(accountId, `⚠️ Dồn Thư thất bại: ${lastRes.error || 'không rõ nguyên nhân'}`, 'warn');
         return { ok: false, error: lastRes.error || 'Gửi thư thất bại' };
       }
 
       rt.lastTransferAt = Date.now();
+      rt.nextTransferAt = Date.now() + Math.round(intervalMs * (humanize ? (0.7 + Math.random() * 0.6) : 1));
       if (totalKnb > 0 || totalItems > 0) {
+        this._recipientLastMailAt.set(this._normCharName(targetChar), {
+          at: Date.now(),
+          nextGapMs: (180 + Math.floor(Math.random() * 300)) * 1000
+        });
+        const targetAcc = this.store.listAccounts().find((a) => {
+          const nm = a.charName || this.workers.get(a.id)?.charName || '';
+          return nm && this._normCharName(nm) === this._normCharName(targetChar);
+        });
+        if (targetAcc && this._isProxyCaptain(targetAcc)) {
+          const tRt = this._getRuntime(targetAcc.id);
+          tRt.captainRelayHoldUntil = Date.now() + (15 + Math.floor(Math.random() * 31)) * 60_000;
+        }
         this.store.recordTransferStats(accountId, { knb: totalKnb, items: totalItems });
         if (isMain) {
           this._log(accountId, `📦 Nick Chính đã dồn Thư đi [${targetChar}]: ${totalKnb.toLocaleString('vi-VN')} KNB không khóa + ${totalItems} vật phẩm`, 'success');
         } else {
           this._log(accountId, `📦 Đã gửi Thư về [${targetChar}]: ${totalKnb.toLocaleString('vi-VN')} KNB không khóa + ${totalItems} vật phẩm`, 'success');
-          const hasRunningMain = this.store.listAccounts().some((a) => {
-            if (a.role !== 'MAIN') return false;
-            const mRt = this.workers.get(a.id);
-            return Boolean(mRt && mRt.page && mRt.status === 'RUNNING');
-          });
-          if (hasRunningMain) {
-            await this.claimAllOnMains();
-          } else {
-            this.pendingMainMailSweep = true;
+          if (!isAutoHuman) {
+            const hasRunningMain = this.store.listAccounts().some((a) => {
+              if (a.role !== 'MAIN') return false;
+              const mRt = this.workers.get(a.id);
+              return Boolean(mRt && mRt.page && mRt.status === 'RUNNING');
+            });
+            if (hasRunningMain) {
+              await this.claimAllOnMains();
+            } else {
+              this.pendingMainMailSweep = true;
+            }
           }
         }
       } else {

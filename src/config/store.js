@@ -319,6 +319,10 @@ export function defaultSettings() {
     staggerLoginMs: 4500,
     softReloadMinutes: 120,
     stallWatchdogMinutes: 10,
+    goldRebalanceEnabled: false,
+    goldMinKeepVan: 12000,
+    goldTargetTopupVan: 18000,
+    goldDonorReserveVan: 25000,
     maxAccountsPerIp: MAX_ACCOUNTS_PER_IP,
     shiftRotationEnabled: true,
     shiftDurationMinutes: 90,
@@ -763,6 +767,10 @@ export class ConfigStore {
     next.staggerLoginMs = Math.max(1000, Math.min(30000, Number(next.staggerLoginMs) || 4500));
     next.softReloadMinutes = Math.max(30, Math.min(1440, Number(next.softReloadMinutes) || 120));
     next.stallWatchdogMinutes = Math.max(3, Math.min(60, Math.floor(Number(next.stallWatchdogMinutes) || 10)));
+    next.goldRebalanceEnabled = Boolean(next.goldRebalanceEnabled);
+    next.goldMinKeepVan = Math.max(1000, Math.min(500000, Math.floor(Number(next.goldMinKeepVan) || 12000)));
+    next.goldTargetTopupVan = Math.max(next.goldMinKeepVan + 1000, Math.min(1000000, Math.floor(Number(next.goldTargetTopupVan) || 18000)));
+    next.goldDonorReserveVan = Math.max(5000, Math.min(2000000, Math.floor(Number(next.goldDonorReserveVan) || 25000)));
     next.shiftDurationMinutes = Math.max(10, Math.min(720, Number(next.shiftDurationMinutes) || 90));
     next.lowRamMode = next.lowRamMode !== false;
     next.preferHeadlessShell = next.preferHeadlessShell === true;

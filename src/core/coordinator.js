@@ -81,6 +81,10 @@ export class Coordinator extends EventEmitter {
     this._cachedPoolMem = { totalPrivateMb: 0, totalWorkingSetMb: 0, processCount: 0 };
     this._installingShell = false;
     this._lastWarpHealthCheckAt = 0;
+    this._lastGoldRebalanceAt = 0;
+    this._goldRebalanceRecvAt = new Map();
+    this._goldRebalanceSentAt = new Map();
+    this._goldRebalanceBusy = false;
 
     // Runtime state per accountId
     this.workers = new Map();
@@ -156,6 +160,7 @@ export class Coordinator extends EventEmitter {
         nextTransferAt: 0,
         captainRelayHoldUntil: 0,
         lastMailClaimedAt: 0,
+        keepAllDoneLoggedDate: '',
         lastAutoPushAt: 0,
         lastReloadAt: null,
         retryingSince: null,
@@ -1598,7 +1603,7 @@ export class Coordinator extends EventEmitter {
       if (probe.charName) {
         this._onCharNameDetected(accountId, probe.charName);
       }
-      if (typeof probe.gold === 'number' && probe.gold > 0) rt.gold = probe.gold;
+      if (typeof probe.gold === 'number' && probe.gold > 0) rt.gold = Math.round(probe.gold / 10000);
       if (typeof probe.knb === 'number' && probe.knb >= 0) rt.knb = probe.knb;
       if (probe.mapName) rt.mapName = probe.mapName;
 
@@ -2274,6 +2279,7 @@ export class Coordinator extends EventEmitter {
           }
         }
         await this._runSchedulerStep().catch(() => {});
+        this._maybeRunGoldRebalance().catch(() => {});
       }
 
       if (runningIds.length > 0) {
@@ -2324,6 +2330,7 @@ export class Coordinator extends EventEmitter {
         rt.towerTrackDate = d;
         rt.towerLatestFloor = -1;
         rt.towerBaseFloor = -1;
+        rt.keepAllDoneLoggedDate = '';
       }
     }
     this._log(null, `🌅 Sang ngày mới (${d} · 00:00 VN) — Đã tự động reset toàn bộ thống kê ngày, KNB dồn ngày & Boss HK!`, 'success');
@@ -2639,16 +2646,26 @@ export class Coordinator extends EventEmitter {
       }
       if (evalRes.done && dhbSettled) {
         if (evalRes.reason === 'DAILY_COMPLETE_DEFER_TOWER') {
+          if (isKeepAllMode || acc.keepRunningAfterDaily) {
+            if (rt.keepAllDoneLoggedDate === vnClock.vnDate) continue;
+            rt.keepAllDoneLoggedDate = vnClock.vnDate;
+            rt.finishingOut = true;
+            try {
+              if (acc.transferConfig?.enabled !== false) {
+                await this.runTransferForAccount(acc.id).catch(() => {});
+              }
+              this.store.markAccountFarmDone(acc.id, vnClock.vnDate);
+              this._log(acc.id, `📌 [${acc.username}] Đã xong HĐ ngày & dồn Thư → ${isKeepAllMode ? 'DUY TRÌ CHẠY tất cả!' : 'GIỮ CHẠY tiếp!'}`, 'success');
+            } finally {
+              rt.finishingOut = false;
+            }
+            continue;
+          }
           rt.finishingOut = true;
           if (acc.transferConfig?.enabled !== false) {
             await this.runTransferForAccount(acc.id).catch(() => {});
           }
           this.store.markAccountFarmDone(acc.id, vnClock.vnDate);
-          if (isKeepAllMode || acc.keepRunningAfterDaily) {
-            rt.finishingOut = false;
-            this._log(acc.id, `📌 [${acc.username}] Đã xong HĐ ngày & dồn Thư → ${isKeepAllMode ? 'DUY TRÌ CHẠY tất cả!' : 'GIỮ CHẠY tiếp!'}`, 'success');
-            continue;
-          }
           this._log(acc.id, `✅ [${acc.username}] Xong HĐ ngày → nhường slot cho ${pendingDailyCount} acc còn HĐ ngày (sẽ Leo Tháp ở Pha 2)!`, 'success');
           await this.stopAccount(acc.id, { gracefulLogout: true }).catch(() => {});
           continue;
@@ -2676,6 +2693,8 @@ export class Coordinator extends EventEmitter {
         if (evalRes.reason === 'TOWER_COMPLETE') {
           this.store.markAccountTowerDone(acc.id, vnClock.vnDate);
           if (isKeepAllMode || acc.keepRunningAfterDaily) {
+            if (rt.keepAllDoneLoggedDate === vnClock.vnDate) continue;
+            rt.keepAllDoneLoggedDate = vnClock.vnDate;
             rt.finishingOut = true;
             try {
               if (acc.transferConfig?.enabled !== false) await this.runTransferForAccount(acc.id).catch(() => {});
@@ -2696,6 +2715,8 @@ export class Coordinator extends EventEmitter {
         }
 
         if (isKeepAllMode || acc.keepRunningAfterDaily) {
+          if (rt.keepAllDoneLoggedDate === vnClock.vnDate) continue;
+          rt.keepAllDoneLoggedDate = vnClock.vnDate;
           rt.finishingOut = true;
           try {
             if (acc.transferConfig?.enabled !== false) {
@@ -3396,6 +3417,99 @@ export class Coordinator extends EventEmitter {
     this._log(null, `🗑 Đã đặt lại số liệu thống kê dồn Thư về 0 (${resetCount} tài khoản)`);
     this._emitState();
     return resetCount;
+  }
+
+  async _maybeRunGoldRebalance() {
+    if (this._goldRebalanceBusy) return;
+    const settings = this.store.getSettings();
+    if (!settings.goldRebalanceEnabled) return;
+    const now = Date.now();
+    if (now < (this._lastGoldRebalanceAt || 0)) return;
+    const nextGapMs = (20 + Math.floor(Math.random() * 16)) * 60_000;
+    this._lastGoldRebalanceAt = now + nextGapMs;
+
+    const minKeep = Math.max(1000, Number(settings.goldMinKeepVan) || 12000);
+    const targetTopup = Math.max(minKeep + 1000, Number(settings.goldTargetTopupVan) || 18000);
+    const donorReserve = Math.max(5000, Number(settings.goldDonorReserveVan) || 25000);
+
+    const accounts = this.store.listAccounts().filter((a) => a.enabled);
+    const running = accounts
+      .map((acc) => ({ acc, rt: this.workers.get(acc.id) }))
+      .filter(({ acc, rt }) => rt && rt.status === 'RUNNING' && rt.page && rt.gold > 0 && (rt.charName || acc.charName));
+    if (running.length < 2) return;
+
+    const recipient = running.find(({ acc, rt }) => {
+      if (rt.gold >= minKeep) return false;
+      const lastRecv = this._goldRebalanceRecvAt.get(acc.id) || 0;
+      return now - lastRecv >= 4 * 3600_000;
+    });
+    if (!recipient) return;
+
+    const recGroup = recipient.rt.effectiveProxyGroupId || recipient.acc.proxyGroupId || 'direct';
+    const donors = running
+      .filter(({ acc, rt }) => {
+        if (acc.id === recipient.acc.id) return false;
+        if (rt.transferInProgress) return false;
+        if (rt.gold <= donorReserve) return false;
+        const lastSent = this._goldRebalanceSentAt.get(acc.id) || 0;
+        return now - lastSent >= 3600_000;
+      })
+      .sort((a, b) => {
+        const aSame = (a.rt.effectiveProxyGroupId || a.acc.proxyGroupId || 'direct') === recGroup ? 1 : 0;
+        const bSame = (b.rt.effectiveProxyGroupId || b.acc.proxyGroupId || 'direct') === recGroup ? 1 : 0;
+        if (aSame !== bSame) return bSame - aSame;
+        const aCap = this._isProxyCaptain(a.acc) ? 1 : 0;
+        const bCap = this._isProxyCaptain(b.acc) ? 1 : 0;
+        if (aCap !== bCap) return bCap - aCap;
+        return b.rt.gold - a.rt.gold;
+      });
+    const donor = donors[0];
+    if (!donor) return;
+
+    const rawNeed = Math.max(1000, targetTopup - recipient.rt.gold);
+    const avail = Math.max(0, donor.rt.gold - donorReserve);
+    let sendVan = Math.floor(Math.min(rawNeed, avail) / 500) * 500;
+    if (sendVan < 1000) sendVan = Math.min(rawNeed, avail);
+    if (sendVan < 1000) return;
+
+    const notes = ['gui it bac', 'mua mau nhe', 'cam tam it van', 'do knb di'];
+    const note = notes[Math.floor(Math.random() * notes.length)];
+    const toName = String(recipient.rt.charName || recipient.acc.charName || '').trim();
+    if (!toName) return;
+
+    this._goldRebalanceBusy = true;
+    donor.rt.transferInProgress = true;
+    try {
+      const payloadJson = JSON.stringify({ toName, itemUids: [], gold: Math.round(sendVan * 10000), knb: 0, note });
+      const res = await donor.rt.page.evaluate(
+        `(async function(){
+          if (!window.__VLM_EXTRAS__ || typeof window.__VLM_EXTRAS__.sendMail !== 'function') return { ok: false, error: 'no_bridge' };
+          return await window.__VLM_EXTRAS__.sendMail(${payloadJson});
+        })()`,
+        true,
+        20000
+      );
+      if (res && res.ok) {
+        this._goldRebalanceRecvAt.set(recipient.acc.id, now);
+        this._goldRebalanceSentAt.set(donor.acc.id, now);
+        this._log(
+          donor.acc.id,
+          `💰 [Luân chuyển Vạn] ${donor.acc.username} → ${recipient.acc.username} (${toName}): +${sendVan.toLocaleString('vi-VN')} vạn (acc nhận: ${recipient.rt.gold.toLocaleString('vi-VN')} vạn)`,
+          'success'
+        );
+      } else {
+        this._log(
+          donor.acc.id,
+          `⚠️ [Luân chuyển Vạn] ${donor.acc.username} → ${recipient.acc.username} thất bại: ${res?.error || res?.reason || 'unknown'}`,
+          'warn'
+        );
+      }
+    } catch (err) {
+      this._log(donor.acc.id, `⚠️ [Luân chuyển Vạn] Lỗi: ${err.message}`, 'warn');
+    } finally {
+      donor.rt.transferInProgress = false;
+      this._goldRebalanceBusy = false;
+    }
   }
 
   async shutdown() {

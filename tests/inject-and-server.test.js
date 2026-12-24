@@ -1181,3 +1181,48 @@ test('EXP/h metrics, Tower anti-stuck 10m cooldown, Auto-Benchmark, Progress Sta
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('1000 KNB single-shot buy, direct reward/mail APIs, KEEP_ALL spam fix, gold unit & Gold Rebalancer', () => {
+  const gpSrc = fs.readFileSync(path.join(process.cwd(), 'src/inject/game-patcher.js'), 'utf8');
+  assert.ok(gpSrc.includes('inHardCombat: function ()'));
+  assert.ok(gpSrc.includes('claimDailyLogin: async function ()'));
+  assert.ok(gpSrc.includes('claimLevelMilestones: async function ()'));
+  assert.ok(gpSrc.includes('openPhucDuyenChest: async function ()'));
+  assert.ok(gpSrc.includes('claimMail: async function (mailId)'));
+  assert.ok(gpSrc.includes('sendMail: async function (payload)'));
+  assert.ok(gpSrc.includes('includeStorage: true'));
+  assert.ok(gpSrc.includes('adoptTradeVersions'));
+
+  const apSrc = fs.readFileSync(path.join(process.cwd(), 'src/inject/autopilot-template.js'), 'utf8');
+  assert.ok(apSrc.includes('const batch = Math.min(remain, canAfford);'));
+  assert.equal(apSrc.includes('Math.min(remain, canAfford, 20)'), false);
+  assert.ok(apSrc.includes('bridge.claimMail(unclaimed[i].id)'));
+  assert.ok(apSrc.includes('bridge.claimDailyLogin()'));
+
+  const coordSrc = fs.readFileSync(path.join(process.cwd(), 'src/core/coordinator.js'), 'utf8');
+  assert.ok(coordSrc.includes('keepAllDoneLoggedDate'));
+  assert.ok(coordSrc.includes('rt.gold = Math.round(probe.gold / 10000)'));
+  assert.ok(coordSrc.includes('_maybeRunGoldRebalance'));
+
+  const uiSrc = fs.readFileSync(path.join(process.cwd(), 'src/ui/app.js'), 'utf8');
+  assert.ok(uiSrc.includes('id="setGoldRebalOn"'));
+  assert.ok(uiSrc.includes('id="setGoldMinKeep"'));
+  assert.ok(uiSrc.includes('id="setGoldTargetTopup"'));
+  assert.ok(uiSrc.includes('id="setGoldDonorReserve"'));
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clone-pc-goldreb-'));
+  try {
+    const store = new ConfigStore(dir);
+    store.load();
+    const s = store.getSettings();
+    assert.equal(s.goldRebalanceEnabled, false);
+    assert.equal(s.goldMinKeepVan, 12000);
+    assert.equal(s.goldTargetTopupVan, 18000);
+    assert.equal(s.goldDonorReserveVan, 25000);
+    const upd = store.updateSettings({ goldRebalanceEnabled: true, goldMinKeepVan: 15000, goldTargetTopupVan: 14000 });
+    assert.equal(upd.goldRebalanceEnabled, true);
+    assert.equal(upd.goldTargetTopupVan, 16000);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

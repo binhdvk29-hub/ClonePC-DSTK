@@ -707,7 +707,7 @@ export class BrowserPoolManager {
   /**
    * Opens an isolated headless tab (BrowserContext) with optional proxy + resource blocker + preload script.
    */
-  async createIsolatedPage({ accountId, proxyGroup, preloadScript = '', blockHeavyAssets = true, onBridgeMessage = null }) {
+  async createIsolatedPage({ accountId, proxyGroup, preloadScript = '', blockHeavyAssets = true, onBridgeMessage = null, onNetworkError = null }) {
     const inst = await this._acquireHeadlessBrowser();
     const ctxParams = { disposeOnDetach: true };
     if (proxyGroup?.proxyUrl) {
@@ -738,6 +738,17 @@ export class BrowserPoolManager {
       await page.send('Page.enable');
       await page.send('Runtime.enable');
       await page.send('Performance.enable').catch(() => {});
+      if (onNetworkError) {
+        await page.send('Network.enable').catch(() => {});
+        page.onCdp('Network.loadingFailed', (ev) => {
+          const errText = String(ev?.errorText || '');
+          if (errText && /ERR_PROXY_|ERR_TUNNEL_CONNECTION_FAILED|ERR_SOCKS_CONNECTION_FAILED/i.test(errText)) {
+            if (!ev.type || ev.type === 'Document' || ev.type === 'XHR' || ev.type === 'Fetch') {
+              try { onNetworkError(errText, ev.type || ''); } catch {}
+            }
+          }
+        });
+      }
       await page.send('Emulation.setDeviceMetricsOverride', {
         width: 360,
         height: 640,

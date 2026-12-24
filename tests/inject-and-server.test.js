@@ -1121,3 +1121,63 @@ test('LBDT ignores o.autoLdt===false, escapes tower when needed, and UI/API supp
   const srvSrc = fs.readFileSync(path.join(process.cwd(), 'src/server/dashboard-server.js'), 'utf8');
   assert.ok(srvSrc.includes('(start|stop|reload|visible|transfer|push-auto|scan-name)'));
 });
+
+test('EXP/h metrics, Tower anti-stuck 10m cooldown, Auto-Benchmark, Progress Stall Watchdog and Proxy Dead Guard', async () => {
+  const gpSrc = fs.readFileSync(path.join(process.cwd(), 'src/inject/game-patcher.js'), 'utf8');
+  assert.ok(gpSrc.includes('xp: xpNow'));
+  assert.ok(gpSrc.includes('xpNext: xpNext'));
+
+  const apSrc = fs.readFileSync(path.join(process.cwd(), 'src/inject/autopilot-template.js'), 'utf8');
+  assert.ok(apSrc.includes('towerAntiStuck: true'));
+  assert.ok(apSrc.includes('towerStuckCooldownMin: 10'));
+  assert.ok(apSrc.includes('farmBenchmark: false'));
+  assert.ok(apSrc.includes('function updatePerfMetrics(live, now)'));
+  assert.ok(apSrc.includes("actionName === 'unstuck'"));
+
+  const bpSrc = fs.readFileSync(path.join(process.cwd(), 'src/cdp/browser-pool.js'), 'utf8');
+  assert.ok(bpSrc.includes('Network.loadingFailed'));
+  assert.ok(bpSrc.includes('onNetworkError'));
+
+  const coordSrc = fs.readFileSync(path.join(process.cwd(), 'src/core/coordinator.js'), 'utf8');
+  assert.ok(coordSrc.includes('stallWatchdogMinutes'));
+  assert.ok(coordSrc.includes("triggerQuickAction('unstuck')"));
+  assert.ok(coordSrc.includes('proxyDead = true'));
+
+  const uiSrc = fs.readFileSync(path.join(process.cwd(), 'src/ui/app.js'), 'utf8');
+  assert.ok(uiSrc.includes('id="aFarmBenchmark"'));
+  assert.ok(uiSrc.includes('id="aTowerAntiStuck"'));
+  assert.ok(uiSrc.includes('id="aTowerStuckCooldown"'));
+  assert.ok(uiSrc.includes('rt.expPerHour'));
+
+  // Missing/unconfigured non-direct proxy must NEVER fall back to direct IP
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clone-pc-pxguard-'));
+  try {
+    const store = new ConfigStore(dir);
+    store.load();
+    const acc = store.upsertAccount({ username: 'pxtest', password: 'p', proxyGroupId: 'missing-proxy-id' });
+    assert.equal(acc.autoConfig.towerAntiStuck, true);
+    assert.equal(acc.autoConfig.towerStuckCooldownMin, 10);
+    assert.equal(acc.autoConfig.farmBenchmark, false);
+    const coord = new Coordinator(store);
+    try {
+      await coord.startAccount(acc.id, { bypassStagger: true });
+      const rt = coord._getRuntime(acc.id);
+      assert.equal(rt.status, 'ERROR');
+      assert.equal(rt.proxyDead, true);
+      assert.equal(rt.effectiveProxyGroupId, '');
+
+      // Unreachable proxy TCP port must be blocked immediately before opening Chromium
+      const deadPg = store.upsertProxyGroup({ name: 'DeadPxUnit', rawProxy: 'http://127.0.0.1:19999' });
+      const accDead = store.upsertAccount({ username: 'pxdeadunit', password: 'p', proxyGroupId: deadPg.id });
+      await coord.startAccount(accDead.id, { bypassStagger: true });
+      const rtDead = coord._getRuntime(accDead.id);
+      assert.equal(rtDead.status, 'ERROR');
+      assert.equal(rtDead.proxyDead, true);
+      assert.equal(rtDead.effectiveProxyGroupId, '');
+    } finally {
+      await coord.shutdown().catch(() => {});
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

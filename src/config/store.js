@@ -139,10 +139,13 @@ export function defaultAutoConfig(role = 'CLONE') {
     autoClaimMail: true,
     farmAutoByLevel: true,
     farmSmartMap: false,
+    farmBenchmark: false,
     farmZone: 0,
     farmAlt: 0,
     mainSkillName: '',
     towerKiteMode: 'auto',
+    towerAntiStuck: true,
+    towerStuckCooldownMin: 10,
     targetPriority: 'near',
     antiLagCorner: true,
     antiLagDelaySec: 12,
@@ -232,10 +235,13 @@ export function compactFarmPreset() {
     autoClaimMail: true,
     farmAutoByLevel: true,
     farmSmartMap: false,
+    farmBenchmark: false,
     farmZone: 0,
     farmAlt: 0,
     mainSkillName: '',
     towerKiteMode: 'auto',
+    towerAntiStuck: true,
+    towerStuckCooldownMin: 10,
     targetPriority: 'near',
     antiLagCorner: true,
     antiLagDelaySec: 12,
@@ -312,6 +318,7 @@ export function defaultSettings() {
     fpsHeadlessMs: 115,
     staggerLoginMs: 4500,
     softReloadMinutes: 120,
+    stallWatchdogMinutes: 10,
     maxAccountsPerIp: MAX_ACCOUNTS_PER_IP,
     shiftRotationEnabled: true,
     shiftDurationMinutes: 90,
@@ -469,6 +476,9 @@ export function normalizeAccount(raw = {}, existing = null) {
     mergedAuto.farmAutoByLevel = false;
     mergedAuto.farmMap = '__SMART__';
   }
+  mergedAuto.farmBenchmark = Boolean(mergedAuto.farmBenchmark);
+  mergedAuto.towerAntiStuck = mergedAuto.towerAntiStuck !== false;
+  mergedAuto.towerStuckCooldownMin = Math.max(2, Math.min(180, Math.floor(Number(mergedAuto.towerStuckCooldownMin) || 10)));
   mergedAuto.evChristmasShopItems = Array.isArray(mergedAuto.evChristmasShopItems)
     ? [...new Set(mergedAuto.evChristmasShopItems.map((x) => String(x || '').trim()).filter(Boolean))]
     : [];
@@ -752,6 +762,7 @@ export class ConfigStore {
     next.fpsHeadlessMs = Math.max(50, Math.min(500, Number(next.fpsHeadlessMs) || 115));
     next.staggerLoginMs = Math.max(1000, Math.min(30000, Number(next.staggerLoginMs) || 4500));
     next.softReloadMinutes = Math.max(30, Math.min(1440, Number(next.softReloadMinutes) || 120));
+    next.stallWatchdogMinutes = Math.max(3, Math.min(60, Math.floor(Number(next.stallWatchdogMinutes) || 10)));
     next.shiftDurationMinutes = Math.max(10, Math.min(720, Number(next.shiftDurationMinutes) || 90));
     next.lowRamMode = next.lowRamMode !== false;
     next.preferHeadlessShell = next.preferHeadlessShell === true;

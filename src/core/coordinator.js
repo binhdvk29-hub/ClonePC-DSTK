@@ -1,5 +1,6 @@
 import EventEmitter from 'node:events';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import os from 'node:os';
 import { execFile } from 'node:child_process';
@@ -40,6 +41,23 @@ import {
   selectNextAccountsForDynamicQueue,
   selectTowerSpeedSwapPlan
 } from './shift-scheduler.js';
+
+function probeTcpReachable(host, port, timeoutMs = 3500) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (res) => {
+      if (settled) return;
+      settled = true;
+      try { socket.destroy(); } catch {}
+      resolve(res);
+    };
+    const socket = net.createConnection({ host, port: Number(port) });
+    socket.setTimeout(timeoutMs);
+    socket.once('connect', () => done({ ok: true }));
+    socket.once('timeout', () => done({ ok: false, error: 'TCP timeout' }));
+    socket.once('error', (err) => done({ ok: false, error: err?.code || err?.message || 'TCP error' }));
+  });
+}
 
 export class Coordinator extends EventEmitter {
   constructor(store) {
@@ -172,6 +190,16 @@ export class Coordinator extends EventEmitter {
         lastMoiId: 0,
         multiSessionAlertedAt: 0,
         effectiveProxyGroupId: '',
+        expPerHour: 0,
+        goldPerMin: 0,
+        progressSig: '',
+        progressChangedAt: 0,
+        stallSoftFixedAt: 0,
+        lastStallReloadAt: 0,
+        stallAlert: '',
+        proxyFailStreak: 0,
+        proxyDead: false,
+        lastProxyErrAt: 0,
         page: null,
         closePage: null,
         tabIndex: 0
@@ -520,12 +548,27 @@ export class Coordinator extends EventEmitter {
     this._emitState();
 
     const launchFn = async () => {
+      const origAcc = this.store.getAccount(accountId);
+      const origProxyId = String(origAcc?.proxyGroupId || 'direct').trim() || 'direct';
       const topoNow = this._getEffectiveTopology();
       const freshAcc = topoNow.accounts.find((a) => a.id === accountId);
       if (!freshAcc) return;
       const runtime = this._getRuntime(accountId);
       if (this._launchGen !== globalGen || runtime.launchGen !== accGen || runtime.status !== 'STARTING') {
         return;
+      }
+      if (origProxyId !== 'direct') {
+        const persistedPg = this.store.listProxyGroups().find((g) => g.id === origProxyId);
+        if (!persistedPg || (!persistedPg.proxyUrl && !persistedPg.wgConfig) || freshAcc.proxyGroupId === 'direct') {
+          runtime.status = 'ERROR';
+          runtime.phase = 'OFFLINE';
+          runtime.proxyDead = true;
+          runtime.effectiveProxyGroupId = '';
+          runtime.error = `🚫 Proxy "${persistedPg?.name || origProxyId}" không tồn tại/chưa sẵn sàng — chặn mở để không rơi IP gốc`;
+          this._log(accountId, runtime.error, 'error');
+          this._emitState();
+          return;
+        }
       }
 
       const rawSettingsNow = this.store.getSettings();
@@ -573,18 +616,60 @@ export class Coordinator extends EventEmitter {
       runtime.loadingSince = Date.now();
       runtime.lastStuckReloadAt = 0;
       runtime.autoInstalled = false;
+      runtime.progressSig = '';
+      runtime.progressChangedAt = 0;
+      runtime.stallSoftFixedAt = 0;
+      runtime.stallAlert = '';
+      runtime.proxyFailStreak = 0;
+      runtime.proxyDead = false;
+      runtime.lastProxyErrAt = 0;
       runtime.tabIndex = this._tabCounter++;
       this._emitState();
 
       try {
         const settings = rawSettingsNow;
-        const rawPersistedGroup = this.store.listProxyGroups().find((g) => g.id === freshAcc.proxyGroupId);
+        const wantProxyId = String(freshAcc.proxyGroupId || 'direct').trim() || 'direct';
+        const rawPersistedGroup = this.store.listProxyGroups().find((g) => g.id === wantProxyId);
         if (rawPersistedGroup?.type === 'proxy') {
           await this.socksBridge.ensureBridge(rawPersistedGroup);
         }
         const proxyGroup = (rawPersistedGroup?.type === 'proxy'
           ? this.socksBridge.getEffectiveProxyGroup(rawPersistedGroup)
-          : topoNow.proxyGroups.find((g) => g.id === freshAcc.proxyGroupId)) || null;
+          : topoNow.proxyGroups.find((g) => g.id === wantProxyId)) || null;
+        if (wantProxyId !== 'direct' && (!proxyGroup || !proxyGroup.proxyUrl)) {
+          runtime.status = 'ERROR';
+          runtime.phase = 'OFFLINE';
+          runtime.proxyDead = true;
+          runtime.effectiveProxyGroupId = '';
+          runtime.error = `🚫 Proxy "${rawPersistedGroup?.name || wantProxyId}" chưa sẵn sàng — chặn mở để không rơi IP gốc`;
+          this._log(accountId, runtime.error, 'error');
+          this._emitState();
+          return;
+        }
+        if (wantProxyId !== 'direct' && proxyGroup?.proxyUrl) {
+          const probeTarget = (rawPersistedGroup?.type === 'proxy' && rawPersistedGroup?.proxyUrl)
+            ? rawPersistedGroup.proxyUrl
+            : proxyGroup.proxyUrl;
+          let probeErr = '';
+          try {
+            const u = new URL(probeTarget);
+            const portNum = Number(u.port) || (u.protocol === 'https:' ? 443 : 80);
+            const probeRes = await probeTcpReachable(u.hostname, portNum, 3500);
+            if (!probeRes.ok) probeErr = probeRes.error || 'TCP unreachable';
+          } catch (e) {
+            probeErr = e?.message || 'Invalid proxy URL';
+          }
+          if (probeErr) {
+            runtime.status = 'ERROR';
+            runtime.phase = 'OFFLINE';
+            runtime.proxyDead = true;
+            runtime.effectiveProxyGroupId = '';
+            runtime.error = `🚫 Proxy không kết nối được (${proxyGroup.name || wantProxyId}): ${probeErr} — đã chặn để không rơi IP gốc`;
+            this._log(accountId, `[${freshAcc.username}] ${runtime.error}`, 'error');
+            this._emitState();
+            return;
+          }
+        }
         const snapshot = this.store.loadSessionSnapshot(accountId);
 
         const preload = buildPreloadScript({
@@ -596,12 +681,45 @@ export class Coordinator extends EventEmitter {
           sessionSnapshot: snapshot
         });
 
+        const handleProxyNetErr = (errText, resType = '') => {
+          if (wantProxyId === 'direct' || runtime.status === 'STOPPED' || runtime.status === 'PAUSED_VISIBLE') return;
+          const nowErr = Date.now();
+          const isAuthErr = /ERR_PROXY_AUTH/i.test(String(errText || ''));
+          const isMainDoc = resType === 'Document';
+          if (!isAuthErr && !isMainDoc && nowErr - (runtime.lastProxyErrAt || 0) < 3000) return;
+          runtime.lastProxyErrAt = nowErr;
+          runtime.proxyFailStreak = (runtime.proxyFailStreak || 0) + (isAuthErr ? 3 : 1);
+          if (!isAuthErr && isMainDoc && runtime.proxyFailStreak === 1) {
+            this._log(accountId, `⚠️ [${freshAcc.username}] Lỗi proxy main-frame (${errText}) — thử lại 1 nhịp...`, 'warn');
+            setTimeout(() => {
+              if (runtime.page && !['STOPPED', 'PAUSED_VISIBLE', 'ERROR'].includes(runtime.status)) {
+                runtime.page.send('Page.navigate', { url: settings.gameUrl || 'https://volamidle.vn/' }).catch(() => {});
+              }
+            }, 2500);
+            return;
+          }
+          if (runtime.proxyFailStreak >= (isMainDoc ? 2 : 3)) {
+            const pgName = proxyGroup?.name || wantProxyId;
+            const errMsg = `🚫 Proxy lỗi (${pgName}): ${errText} — đã dừng để không rơi IP gốc`;
+            runtime.proxyDead = true;
+            runtime.error = errMsg;
+            this._log(accountId, `[${freshAcc.username}] ${errMsg}`, 'error');
+            this.stopAccount(accountId, { gracefulLogout: false }).then(() => {
+              runtime.status = 'ERROR';
+              runtime.proxyDead = true;
+              runtime.error = errMsg;
+              this._emitState();
+            }).catch(() => {});
+          }
+        };
+
         const { page, closePage } = await this.pool.createIsolatedPage({
           accountId,
           proxyGroup,
           preloadScript: preload,
           blockHeavyAssets: settings.blockHeavyAssets !== false,
-          onBridgeMessage: (raw) => this._handlePageBridge(accountId, raw)
+          onBridgeMessage: (raw) => this._handlePageBridge(accountId, raw),
+          onNetworkError: handleProxyNetErr
         });
 
         if (this._launchGen !== globalGen || runtime.launchGen !== accGen || runtime.status !== 'STARTING') {
@@ -636,14 +754,21 @@ export class Coordinator extends EventEmitter {
           }
         });
 
-        await page.send('Page.navigate', { url: settings.gameUrl || 'https://volamidle.vn/' });
+        const navRes = await page.send('Page.navigate', { url: settings.gameUrl || 'https://volamidle.vn/' });
+        if (navRes?.errorText && /ERR_PROXY_|ERR_TUNNEL_CONNECTION_FAILED|ERR_SOCKS_CONNECTION_FAILED/i.test(String(navRes.errorText))) {
+          handleProxyNetErr(navRes.errorText, 'Document');
+        }
         this._log(accountId, `Đã mở tab siêu nhẹ (${proxyGroup?.name || 'direct'})`);
         this._emitState();
       } catch (err) {
+        const isProxyErr = /ERR_PROXY_|ERR_TUNNEL_CONNECTION_FAILED|ERR_SOCKS_CONNECTION_FAILED/i.test(String(err.message || ''));
         runtime.status = 'ERROR';
-        runtime.error = err.message;
+        runtime.proxyDead = isProxyErr || Boolean(runtime.proxyDead);
+        runtime.error = isProxyErr
+          ? `🚫 Proxy lỗi: ${err.message} — đã dừng để không rơi IP gốc`
+          : err.message;
         runtime.effectiveProxyGroupId = '';
-        this._log(accountId, `Lỗi khởi chạy: ${err.message}`, 'error');
+        this._log(accountId, `Lỗi khởi chạy: ${runtime.error}`, 'error');
         this._emitState();
       }
     };
@@ -1078,6 +1203,28 @@ export class Coordinator extends EventEmitter {
     } else if (msg.type === 'telemetry' && msg.data && typeof msg.data === 'object') {
       rt.lastTelemetryAt = Date.now();
       rt.telemetry = msg.data;
+      if (typeof msg.data.expPerHour === 'number' && Number.isFinite(msg.data.expPerHour)) {
+        rt.expPerHour = Math.max(0, Math.round(msg.data.expPerHour));
+      }
+      if (typeof msg.data.goldPerMin === 'number' && Number.isFinite(msg.data.goldPerMin)) {
+        rt.goldPerMin = Math.max(0, Math.round(msg.data.goldPerMin));
+      }
+      if (rt.status === 'RUNNING') {
+        const pSig = [
+          msg.data.level ?? rt.lvl ?? '',
+          msg.data.xp ?? '',
+          msg.data.goldNow ?? '',
+          msg.data.towerFloor ?? rt.towerAbsFloor ?? '',
+          msg.data.daTauQuest ?? '',
+          msg.data.pbSummary ?? ''
+        ].join('|');
+        if (pSig !== rt.progressSig) {
+          rt.progressSig = pSig;
+          rt.progressChangedAt = Date.now();
+          rt.stallSoftFixedAt = 0;
+          rt.stallAlert = '';
+        }
+      }
       if (typeof msg.data.level === 'number' && msg.data.level > 0) {
         rt.lvl = msg.data.level;
         const curAcc = this.store.getAccount(accountId);
@@ -1459,6 +1606,8 @@ export class Coordinator extends EventEmitter {
         rt.status = 'RUNNING';
         rt.loadingSince = null;
         rt.retryingSince = null;
+        rt.proxyFailStreak = 0;
+        rt.proxyDead = false;
         if (!rt.lastTelemetryAt) rt.lastTelemetryAt = Date.now();
         if (!probe.loginError) rt.error = '';
 
@@ -1669,6 +1818,35 @@ export class Coordinator extends EventEmitter {
         await rt.page.send('Page.reload', { ignoreCache: false }).catch(() => {});
         didReload = true;
         this._log(accountId, `🔄 [${acc.username}] Phát hiện lag/treo khi Leo Tháp (>40s không phản hồi) -> tự tải lại cửa sổ acc để vào lại Tháp!`, 'warn');
+      }
+      if (!didReload && !multiSessLocked && !activeBossWin && !rt.transferInProgress &&
+          probe.phase === 'IN_GAME' && rt.status === 'RUNNING' &&
+          !rt.telemetry?.inWorldBossArena && rt.startedAt &&
+          Date.now() - rt.startedAt >= Math.max(3, Number(settings.stallWatchdogMinutes) || 10) * 60_000 &&
+          rt.progressChangedAt > 0) {
+        const stallMin = Math.max(3, Number(settings.stallWatchdogMinutes) || 10);
+        const stallMs = stallMin * 60_000;
+        const stalledFor = Date.now() - rt.progressChangedAt;
+        if (stalledFor >= stallMs) {
+          if (!rt.stallSoftFixedAt) {
+            rt.stallSoftFixedAt = Date.now();
+            rt.stallAlert = `Đứng tiến trình ${stallMin}p — đã thử gỡ kẹt`;
+            await rt.page.evaluate("window.__VLM_PC_BRIDGE__ && window.__VLM_PC_BRIDGE__.triggerQuickAction('unstuck')").catch(() => {});
+            this._log(accountId, `⚠️ [${acc.username}] ${stallMin}p không tăng EXP/Vạn/Tầng → thử gỡ kẹt tự động (rời thành / bật đánh / chọn lại map)`, 'warn');
+          } else if (Date.now() - rt.stallSoftFixedAt >= 180_000 && Date.now() - (rt.lastStallReloadAt || 0) >= 15 * 60_000) {
+            rt.lastStallReloadAt = Date.now();
+            rt.progressChangedAt = Date.now();
+            rt.stallSoftFixedAt = 0;
+            rt.stallAlert = 'Vừa tự Reload do đứng tiến trình';
+            await rt.page.evaluate("window.__pcQueryGame ? window.__pcQueryGame('luu', null, 3500) : null").catch(() => null);
+            const snapStall = await rt.page.evaluate('window.__pcSnapshotStorage ? window.__pcSnapshotStorage() : null').catch(() => null);
+            if (snapStall) this.store.saveSessionSnapshot(accountId, snapStall);
+            rt.autoInstalled = false;
+            await rt.page.send('Page.reload', { ignoreCache: false }).catch(() => {});
+            didReload = true;
+            this._log(accountId, `🔄 [${acc.username}] Vẫn đứng tiến trình sau gỡ kẹt (+3p) → đã lưu server & tự tải lại tab!`, 'warn');
+          }
+        }
       }
       if (!didReload && !multiSessLocked && rt.lastReloadAt && Date.now() - rt.lastReloadAt >= reloadIntervalMs) {
         const f5Check = await rt.page.evaluate("window.__pcQueryGame ? window.__pcQueryGame('f5', null, 3500) : null").catch(() => null);
@@ -2995,6 +3173,10 @@ export class Coordinator extends EventEmitter {
           towerAbsFloor: rt.towerAbsFloor || 0,
           towerStartFloorToday: typeof rt.towerStartFloorToday === 'number' ? rt.towerStartFloorToday : -1,
           towerSampleReady: Boolean(rt.towerSampleReady),
+          expPerHour: rt.expPerHour || 0,
+          goldPerMin: rt.goldPerMin || 0,
+          stallAlert: rt.stallAlert || '',
+          proxyDead: Boolean(rt.proxyDead),
           heapMb: rt.heapMb,
           startedAt: rt.startedAt,
           lastSeenAt: rt.lastSeenAt,

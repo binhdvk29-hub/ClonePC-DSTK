@@ -1273,3 +1273,112 @@ test('Anti-lag corner guard ignores World Boss HK, Battlefield, and active targe
   assert.ok(fn.includes('inBossDom'));
   assert.ok(fn.includes('if (live?.recentlyHit)'));
 });
+
+test('AutoPilot telemetry executes cleanly in VM with no ReferenceError and extracts real charName/lvl/sect/skill', () => {
+  const gpSrc = fs.readFileSync(path.join(process.cwd(), 'src/inject/game-patcher.js'), 'utf8');
+  assert.ok(gpSrc.includes('I[o.fac].key || I[o.fac].n'));
+  assert.ok(gpSrc.includes('T[ms.id].n || T[ms.id].name'));
+  assert.ok(gpSrc.includes('name: charName') && gpSrc.includes('lvl: Number(o.lvl) || 0'));
+
+  const lsSrc = fs.readFileSync(path.join(process.cwd(), 'src/inject/login-step.js'), 'utf8');
+  assert.ok(lsSrc.includes("heroTxt.toLowerCase() !== 'võ lâm idle'"));
+  assert.ok(lsSrc.includes('__vlm_login_sess_rel_cnt'));
+  assert.equal(lsSrc.includes('live.name) || heroTxt'), false);
+
+  const coordSrc = fs.readFileSync(path.join(process.cwd(), 'src/core/coordinator.js'), 'utf8');
+  assert.ok(coordSrc.includes("'vo dang phai'") && coordSrc.includes('bogusNames.has(folded)'));
+
+  const apTemplate = fs.readFileSync(path.join(process.cwd(), 'src/inject/autopilot-template.js'), 'utf8');
+  assert.equal(apTemplate.includes('state.config.autopilot.mainSkillName'), false);
+
+  const runTelemetryCase = (liveObj, cfg) => {
+    const emitted = [];
+    const intervals = [];
+    const nowRef = { v: 1_700_000_000_000 };
+    const mkNode = (text = '') => ({
+      textContent: text,
+      value: '',
+      hidden: false,
+      style: {},
+      classList: { contains: () => false, add() {}, remove() {}, toggle() {} },
+      getAttribute: () => null,
+      setAttribute() {},
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+      remove() {},
+      appendChild() {},
+      getBoundingClientRect: () => ({ width: 100, height: 30, top: 0, left: 0 })
+    });
+    const fakeDoc = {
+      readyState: 'complete',
+      body: mkNode(),
+      head: mkNode(),
+      getElementById: (id) => (id === 'heroName' ? mkNode('Võ Đang phái') : (id === 'lv' ? mkNode('141') : null)),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      createElement: () => mkNode(),
+      addEventListener() {}
+    };
+    const fakeWindow = {
+      document: fakeDoc,
+      location: { href: 'https://volamidle.vn/', reload() {} },
+      localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+      sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+      navigator: { userAgent: 'test' },
+      requestAnimationFrame: () => 0,
+      cancelAnimationFrame: () => {},
+      addEventListener() {},
+      removeEventListener() {},
+      __pcEmitHost: (type, data) => emitted.push({ type, data }),
+      __VLM_GAME_STATE__: { getLive: () => liveObj },
+      __VLM_PC_BRIDGE__: null,
+      __vlmAuto: null
+    };
+    const sandbox = {
+      window: fakeWindow,
+      document: fakeDoc,
+      localStorage: fakeWindow.localStorage,
+      sessionStorage: fakeWindow.sessionStorage,
+      navigator: fakeWindow.navigator,
+      location: fakeWindow.location,
+      Date: Object.assign(function (...a) { return a.length ? new Date(...a) : new Date(nowRef.v); }, { now: () => nowRef.v }),
+      Math, Number, String, Boolean, Array, Object, Map, Set, JSON, RegExp, Error, Promise, parseInt, parseFloat, isNaN, isFinite, encodeURIComponent,
+      setTimeout: () => 0,
+      clearTimeout: () => {},
+      setInterval: (fn, ms) => { intervals.push({ fn, ms }); return intervals.length; },
+      clearInterval: () => {},
+      console: { log() {}, warn() {}, error() {} }
+    };
+    const code = apTemplate
+      .replace(/__TAB__/g, '0')
+      .replace(/__CFG__/g, JSON.stringify(cfg))
+      .replace(/__TOUCH__/g, '0')
+      .replace(/__IMMEDIATE__/g, 'false')
+      .replace(/__VER__/g, 'vlmauto-test')
+      .replace(/__DEVICE_OPT__/g, 'desktop');
+    vm.runInContext(code, vm.createContext(sandbox));
+    const telTimer = intervals.find((x) => x.ms === 4500);
+    assert.ok(telTimer, '4500ms telemetry setInterval must be registered');
+    nowRef.v += 5000;
+    telTimer.fn();
+    return emitted.find((e) => e.type === 'telemetry')?.data;
+  };
+
+  const t1 = runTelemetryCase(
+    { name: 'Binhdvk31', lvl: 141, sectName: 'wudang', mainSkill: 'Nhân Kiếm Hợp Nhất', gold: 450000000, knb: 5101 },
+    { enabled: true, mainSkillName: '' }
+  );
+  assert.ok(t1, 'telemetry event must be emitted');
+  assert.equal(t1.charName, 'Binhdvk31');
+  assert.equal(t1.level, 141);
+  assert.equal(t1.sectName, 'wudang');
+  assert.equal(t1.mainSkill, 'Nhân Kiếm Hợp Nhất');
+
+  const t2 = runTelemetryCase(
+    { name: 'Binhdvk31', lvl: 141, sectName: 'wudang', mainSkill: '', gold: 450000000, knb: 5101 },
+    { enabled: true, mainSkillName: 'Nhân Kiếm Hợp Nhất' }
+  );
+  assert.ok(t2, 'telemetry fallback must not throw ReferenceError');
+  assert.equal(t2.mainSkill, 'Nhân Kiếm Hợp Nhất');
+});

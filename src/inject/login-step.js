@@ -60,6 +60,30 @@ export function buildLoginAndProbeScript({
   // 1. Session ended or server restart notices
   var sessNotice = document.getElementById('sessionEndedNotice');
   if (isVis(sessNotice)) {
+    var relBtn = null;
+    try {
+      var sBtns = sessNotice.querySelectorAll('button');
+      for (var si = 0; si < sBtns.length; si++) {
+        if (/đăng nhập lại/i.test(sBtns[si].textContent || '')) { relBtn = sBtns[si]; break; }
+      }
+      if (!relBtn && sBtns.length) relBtn = sBtns[0];
+    } catch (eSb) {}
+    var nowS = Date.now();
+    var lastS = 0, cntS = 0, winS = 0;
+    try {
+      lastS = parseInt(sessionStorage.getItem('__vlm_login_sess_rel_at') || '0', 10) || 0;
+      cntS = parseInt(sessionStorage.getItem('__vlm_login_sess_rel_cnt') || '0', 10) || 0;
+      winS = parseInt(sessionStorage.getItem('__vlm_login_sess_rel_win') || '0', 10) || 0;
+    } catch (eSs) {}
+    if (!winS || nowS - winS > 120000) { winS = nowS; cntS = 0; }
+    if (relBtn && cntS < 3 && nowS - lastS >= 10000) {
+      try {
+        sessionStorage.setItem('__vlm_login_sess_rel_at', String(nowS));
+        sessionStorage.setItem('__vlm_login_sess_rel_cnt', String(cntS + 1));
+        sessionStorage.setItem('__vlm_login_sess_rel_win', String(winS));
+      } catch (eSw) {}
+      realClick(relBtn);
+    }
     return {
       phase: 'KICK_RECOVERING',
       action: 'Phiên đăng nhập đã kết thúc (#sessionEndedNotice)',
@@ -190,8 +214,8 @@ export function buildLoginAndProbeScript({
   var menuEl = document.getElementById('u20menu');
   var heroNameEl = document.getElementById('heroName');
   var heroTxt = heroNameEl ? String(heroNameEl.textContent || '').trim() : '';
-  if (live || isVis(menuEl) || (heroTxt.length > 0 && !isVis(gate) && !isVis(csel) && !isVis(appLoading))) {
-    var detectedName = String((live && live.name) || heroTxt || window.__pcCharName || '').trim();
+  if (live || isVis(menuEl) || (heroTxt.length > 0 && heroTxt.toLowerCase() !== 'võ lâm idle' && !isVis(gate) && !isVis(csel) && !isVis(appLoading))) {
+    var detectedName = String((live && live.name) || window.__pcCharName || '').trim();
     if (detectedName) window.__pcCharName = detectedName;
     return {
       phase: 'IN_GAME',
@@ -247,7 +271,7 @@ export function buildScanCharNameScript() {
     }
   } catch (e) {}
   try {
-    var el = document.querySelector('#heroName, #u20name, .u20name, #csel .cs-slot.on .cs-name');
+    var el = document.querySelector('#u20name, .u20name, #csel .cs-slot.on .cs-name');
     if (el && el.textContent) {
       return { charName: String(el.textContent).trim() };
     }

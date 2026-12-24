@@ -847,18 +847,26 @@ window.__VLM_GAME_STATE__ = {
         ? (Number(S.exp[o.lvl - 1]) || 0)
         : 0;
     }, 0);
+    const charName = safe(function () {
+      return String(o.name || "").trim();
+    }, "");
     const sectName = safe(function () {
+      if (typeof I !== "undefined" && I && I[o.fac]) {
+        return String(I[o.fac].key || I[o.fac].n || "").trim();
+      }
       return String(o.fac || "").trim();
     }, "");
     const mainSkill = safe(function () {
       const ms = typeof l !== "undefined" && l && l.P ? l.P.main : null;
+      let raw = "";
       if (ms) {
-        if (ms.name) return String(ms.name).trim();
-        if (ms.id != null && typeof T !== "undefined" && T && T[ms.id] && T[ms.id].name) {
-          return String(T[ms.id].name).trim();
-        }
+        raw = String(
+          ms.n || ms.name ||
+          (ms.id != null && typeof T !== "undefined" && T && T[ms.id] && (T[ms.id].n || T[ms.id].name)) ||
+          ""
+        ).trim();
       }
-      return "";
+      return raw.replace(/\s*\([^)]*\)\s*$/, "").trim();
     }, "");
     const recentlyHit = safe(function () {
       return Boolean(
@@ -869,6 +877,8 @@ window.__VLM_GAME_STATE__ = {
     }, false);
     return {
       mode: o.mode || "farm",
+      name: charName,
+      lvl: Number(o.lvl) || 0,
       sectName: sectName,
       mainSkill: mainSkill,
       recentlyHit: recentlyHit,

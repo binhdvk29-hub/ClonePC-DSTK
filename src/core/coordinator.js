@@ -1034,7 +1034,14 @@ export class Coordinator extends EventEmitter {
 
   _onCharNameDetected(accountId, rawName) {
     const name = String(rawName || '').trim();
-    if (!name || name.toLowerCase() === 'võ lâm idle') return false;
+    const folded = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
+    const bogusNames = new Set([
+      'vo lam idle', 'thieu lam phai', 'thieu lam', 'thien vuong bang', 'thien vuong',
+      'duong mon', 'ngu doc giao', 'ngu doc', 'nga mi phai', 'nga mi',
+      'thuy yen mon', 'thuy yen', 'cai bang', 'thien nhan giao', 'thien nhan',
+      'vo dang phai', 'vo dang', 'con lon phai', 'con lon'
+    ]);
+    if (!name || bogusNames.has(folded)) return false;
     const acc = this.store.getAccount(accountId);
     if (!acc) return false;
     const rt = this._getRuntime(accountId);

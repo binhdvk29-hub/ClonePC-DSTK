@@ -1260,3 +1260,16 @@ test('Compact table display: sect/skill abbr, short status/actions, green checkm
   assert.equal(formatShortAction('Nghỉ kẹt Tháp (8p) · xả Sát Thủ (LB:2)'), 'ST (Nghỉ LT 8p)');
   assert.equal(appJs.includes('✓ Xong ngày'), false);
 });
+
+test('Anti-lag corner guard ignores World Boss HK, Battlefield, and active target hits (recentlyHit)', () => {
+  const gpSrc = fs.readFileSync(path.join(process.cwd(), 'src/inject/game-patcher.js'), 'utf8');
+  assert.ok(gpSrc.includes('const recentlyHit = safe(') && gpSrc.includes('recentlyHit: recentlyHit'));
+  const apSrc = fs.readFileSync(path.join(process.cwd(), 'src/inject/autopilot-template.js'), 'utf8');
+  const fnMatch = apSrc.match(/async function checkAntiLagCorner\(\)\s*\{[\s\S]*?\n  \}/);
+  assert.ok(fnMatch, 'checkAntiLagCorner must exist');
+  const fn = fnMatch[0];
+  assert.ok(fn.includes('live?.inWorldBossArena'));
+  assert.ok(fn.includes('live?.inBattlefield'));
+  assert.ok(fn.includes('inBossDom'));
+  assert.ok(fn.includes('if (live?.recentlyHit)'));
+});

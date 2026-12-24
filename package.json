@@ -1,6 +1,6 @@
 {
   "name": "clone-pc-dstk",
-  "version": "1.0.32",
+  "version": "1.0.33",
   "description": "Ultra-lightweight 24/7 PC Multi-Clone Orchestrator & Resource Funnel for volamidle.vn (DSTK)",
   "type": "module",
   "main": "src/main.js",

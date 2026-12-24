@@ -1226,3 +1226,37 @@ test('1000 KNB single-shot buy, direct reward/mail APIs, KEEP_ALL spam fix, gold
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Compact table display: sect/skill abbr, short status/actions, green checkmark done, and popover data-tip', () => {
+  const gpSrc = fs.readFileSync(path.join(process.cwd(), 'src/inject/game-patcher.js'), 'utf8');
+  assert.ok(gpSrc.includes('sectName: sectName') && gpSrc.includes('mainSkill: mainSkill'));
+  const apSrc = fs.readFileSync(path.join(process.cwd(), 'src/inject/autopilot-template.js'), 'utf8');
+  assert.ok(apSrc.includes('sectName: (live && live.sectName)') && apSrc.includes('mainSkill: (live && live.mainSkill)'));
+  const html = fs.readFileSync(path.join(process.cwd(), 'src/ui/index.html'), 'utf8');
+  assert.ok(html.includes('id="cellPopover"') && html.includes('.cell-popover'));
+
+  const appJs = fs.readFileSync(path.join(process.cwd(), 'src/ui/app.js'), 'utf8');
+  const abbrMatch = appJs.match(/function abbrSkillName\(name\)\s*\{[\s\S]*?\n\}/);
+  const shortMatch = appJs.match(/function formatShortAction\(rawAction,\s*rt\s*=\s*\{\},\s*tel\s*=\s*\{\}\)\s*\{[\s\S]*?\n\}/);
+  assert.ok(abbrMatch && shortMatch);
+  const abbrSkillName = new Function(`${abbrMatch[0]}; return abbrSkillName;`)();
+  const formatShortAction = new Function(`${shortMatch[0]}; return formatShortAction;`)();
+
+  assert.equal(abbrSkillName('Nhân Kiếm Hợp Nhất'), 'NKHN');
+  assert.equal(abbrSkillName('Đại Lực Kim Cang Chưởng'), 'ĐLKCC');
+  assert.equal(abbrSkillName('Thiên Địa Vô Cực'), 'TĐVC');
+  assert.equal(abbrSkillName('Lôi động Cửu Thiên'), 'LĐCT');
+
+  assert.equal(formatShortAction('Đang Luyện công (Tự đổi theo cấp · Lv.119: Khoả Lang Động)'), 'LC · Khoả Lang Động');
+  assert.equal(formatShortAction('Đang Luyện công (Bãi tối ưu Map 4 · Lv.119)'), 'LC · Map 4');
+  assert.equal(formatShortAction('Đang đi Phó bản (dg)'), 'PB');
+  assert.equal(formatShortAction('Đang chạy Dã Tẩu (15/40)'), 'DT 15/40');
+  assert.equal(formatShortAction('Chuẩn bị gọi Sát Thủ (lệnh bài 2)'), 'ST (LB:2)');
+  assert.equal(formatShortAction('Lên thuyền Phong Lăng Độ (còn 2 chuyến)'), 'PLD (2)');
+  assert.equal(formatShortAction('Khiêu chiến Boss tuần (2/3)'), 'BT 2/3');
+  assert.equal(formatShortAction('Đang săn Boss Hoàng Kim Thế Giới'), 'HK');
+  assert.equal(formatShortAction('', {}, { inTower: true }), 'LT');
+  assert.equal(formatShortAction('Rút khỏi Tháp (3 lần chết) · nghỉ 10p'), 'Rời LT (10p)');
+  assert.equal(formatShortAction('Nghỉ kẹt Tháp (8p) · xả Sát Thủ (LB:2)'), 'ST (Nghỉ LT 8p)');
+  assert.equal(appJs.includes('✓ Xong ngày'), false);
+});

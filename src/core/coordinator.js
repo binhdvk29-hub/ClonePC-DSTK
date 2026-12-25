@@ -3622,8 +3622,9 @@ export class Coordinator extends EventEmitter {
   async _syncVuotAiCfg(rt, cfg) {
     if (!rt?.page) return;
     const payload = JSON.stringify({
+      followLeader: cfg.followLeader !== false,
       autoAntiReflect: cfg.autoAntiReflect !== false,
-      potHpPct: Math.max(50, Math.min(99, Number(cfg.potHpPct) || 95))
+      potHpPct: Math.max(50, Math.min(95, Number(cfg.potHpPct) || 95))
     });
     await rt.page.evaluate(`window.__VLM_VUOT_AI__ && window.__VLM_VUOT_AI__.setCfg(${payload})`).catch(() => null);
   }
@@ -3820,6 +3821,9 @@ export class Coordinator extends EventEmitter {
       return { ok: false, error: this.vuotAiState.lastError, detail: startRes };
     }
     this.vuotAiState.phase = 'active';
+    for (const id of memberIds) {
+      await this._evalVuotAi(id, 'window.__VLM_VUOT_AI__ && window.__VLM_VUOT_AI__.refreshNative()');
+    }
     this._startVuotAiMonitor();
     this._emitState();
     return { ok: true, code, pay: Boolean(pay), memberIds };

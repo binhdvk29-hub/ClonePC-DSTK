@@ -1422,7 +1422,7 @@ test('v1.0.35 Vuot Ai store defaults, history cap, patcher hooks, preflight & UI
     assert.ok(patched.includes('function __vlmVuotAiCombatStep'));
     assert.ok(patched.includes('window.__VLM_VUOT_AI__'));
     assert.ok(patched.includes('__vlmVuotAiCombatStep(A)'));
-    assert.ok(patched.includes('o.auraOff[69] = true'));
+    assert.ok(patched.includes('o.auraOff[k] = true'));
 
     const uiSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'ui', 'app.js'), 'utf8');
     assert.ok(uiSrc.includes("['vuotai', '⛩️ Vượt Ải']"));
@@ -1433,6 +1433,105 @@ test('v1.0.35 Vuot Ai store defaults, history cap, patcher hooks, preflight & UI
     const apSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'inject', 'autopilot-template.js'), 'utf8');
     assert.ok(apSrc.includes('live.inVuotAi'));
     assert.ok(apSrc.includes('vuotAiChests'));
+
+    // v1.0.36: followLeader default + real VM simulation of __vlmVuotAiCombatStep across sects
+    assert.equal(defVa.followLeader, true);
+    assert.ok(patched.includes('if (!l.__vlmVaState) __vlmClearOwnMoveTarget();'));
+    assert.ok(patched.includes('localTradeApi("/api/vuot-ai/state?"'));
+    assert.ok(patched.includes('function __vlmPickSafeReflectSkill'));
+    assert.ok(patched.includes('o.rot = false;'));
+
+    const runVaVm = (init) => {
+      const targetRef = { set: null, cleared: 0 };
+      const fakeDate = { now: () => init.nowMs || 100000 };
+      const sandbox = {
+        window: { __VLM_VUOT_AI_CFG__: { autoAntiReflect: true, followLeader: true, potHpPct: 95 } },
+        document: { getElementById: (id) => (id === 'vuotAiHud' ? {} : null) },
+        Date: fakeDate,
+        Math, Number, String, Boolean, Array, Object, Set, Map, JSON, URLSearchParams,
+        o: init.o,
+        l: init.l,
+        v: init.v,
+        Y: init.Y || { active: false, moved: false },
+        T1: { v: [0, 0] },
+        T: init.T || {},
+        Yn: init.Yn || { 69: { el: 'poison' } },
+        E3: () => true,
+        X0: (x, y) => [Math.round(x), Math.round(y)],
+        wt: () => true,
+        vuotAi: {
+          room: () => init.room,
+          mates: () => init.mates || []
+        },
+        worldBossNativeClient: { battle: () => ({ worldBoss: { eventId: 'vuotai-r1', stage: init.stage, mode: init.mode } }) },
+        __vlmSetAuthMoveTarget: (x, y) => { targetRef.set = { x, y }; },
+        __vlmClearOwnMoveTarget: () => { targetRef.cleared++; }
+      };
+      const startIdx = patched.indexOf('function __vlmVuotAiMeta()');
+      const endIdx = patched.indexOf('window.__VLM_VUOT_AI__ =');
+      const slice = patched.slice(startIdx, endIdx);
+      const ctx = vm.createContext(sandbox);
+      vm.runInContext(slice, ctx);
+      vm.runInContext('__vlmVuotAiCombatStep(0.05);', ctx);
+      return { o: sandbox.o, l: sandbox.l, targetRef, ctx };
+    };
+
+    // Case 1: Vo Dang on Ai 27 with o.rot=true, AoE skill + 1-target leech skill -> locks 1-target, disables rot, follows leader
+    const vd = runVaVm({
+      stage: 27, mode: 'reflect',
+      room: { phase: 'active', stage: 27, mode: 'reflect', leader: false, members: [{ leader: true, name: 'LeadTank' }] },
+      mates: [{ n: 'LeadTank · 146', x: 500, y: 500, dead: false }],
+      v: { x: 200, y: 500 },
+      o: { fac: 8, potHp: 50, potOff: true, potBuy: false, autoBuff: false, rot: true, main: 365, mainLock: false, sk: {}, auraOff: {} },
+      l: {
+        life: 900, maxLife: 1000, atkT: 0, potCd: { life: 0 },
+        enemies: [{ x: 650, y: 500, dead: false }],
+        P: {
+          life: 1000, leech: 5,
+          basic: { id: 'basic', dps: 100, targets: 1, wpn: true },
+          actives: [
+            { id: 365, dps: 9999, targets: 6, around: true, parts: { light: 1 } },
+            { id: 155, dps: 500, targets: 1, wpn: true, parts: { phys: 1 } }
+          ]
+        }
+      },
+      T: { 365: { around: true }, 155: { wpn: true } }
+    });
+    assert.equal(vd.o.rot, false, 'must disable skill rotation on stage 27');
+    assert.equal(vd.o.main, 155, 'must pick single-target leech skill on stage 27');
+    assert.equal(vd.o.mainLock, true);
+    assert.equal(vd.o.potOff, false);
+    assert.equal(vd.o.potBuy, true);
+    assert.equal(vd.o.potHp, 95);
+    assert.ok(vd.targetRef.set && vd.targetRef.set.x < 500, 'follower must move behind leader relative to monsters');
+
+    // Case 2: Ngu Doc with [69] + poison AoE only -> turns off [69], forces "basic", holds atkT on potCd
+    const nd = runVaVm({
+      stage: 27, mode: 'reflect',
+      room: { phase: 'active', stage: 27, mode: 'reflect', leader: true, members: [{ leader: true, name: 'Cay1' }] },
+      v: { x: 400, y: 400 },
+      o: { fac: 3, potHp: 40, rot: true, main: 353, mainLock: false, sk: { 69: 20 }, auraOff: { 69: false } },
+      l: {
+        life: 800, maxLife: 1000, atkT: 0, potCd: { life: 0.2 },
+        enemies: [],
+        P: {
+          life: 1000, leech: 2,
+          basic: { id: 'basic', dps: 120, targets: 1, wpn: true },
+          actives: [{ id: 353, dps: 5000, targets: 5, parts: { poison: 1 } }]
+        }
+      }
+    });
+    assert.equal(nd.o.auraOff[69], true, 'must disable Vo Hinh Doc [69]');
+    assert.equal(nd.o.main, 'basic', 'must fall back to basic when only poison AoE exists');
+    assert.ok(nd.l.atkT >= 0.35, 'must hold attack while potion is on CD below 90% HP');
+
+    // Case 3: Advance to stage 28 -> restores rot, main, mainLock, and auraOff[69]
+    nd.ctx.worldBossNativeClient = { battle: () => ({ worldBoss: { eventId: 'vuotai-r1', stage: 28, mode: 'normal' } }) };
+    nd.ctx.vuotAi = { room: () => ({ phase: 'active', stage: 28, mode: 'normal', leader: true, members: [] }), mates: () => [] };
+    vm.runInContext('__vlmVuotAiCombatStep(0.05);', nd.ctx);
+    assert.equal(nd.o.auraOff[69], false, 'must restore aura [69] on stage 28');
+    assert.equal(nd.o.rot, true, 'must restore o.rot on stage 28');
+    assert.equal(nd.o.main, 353, 'must restore o.main on stage 28');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

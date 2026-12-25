@@ -387,6 +387,12 @@ export function createDashboardServer({ store, coordinator, shutdownToken = '', 
         broadcast('state', coordinator.getDashboardSnapshot());
         return sendJson(res, 200, r);
       }
+      if (m === 'POST' && p === '/api/vuotai/join-code') {
+        const body = await readBody(req);
+        const r = await coordinator.joinVuotAiByCode({ code: body.code, pay: Boolean(body.pay) });
+        broadcast('state', coordinator.getDashboardSnapshot());
+        return sendJson(res, r.ok ? 200 : 400, r);
+      }
       if (m === 'POST' && p === '/api/vuotai/claim') {
         const r = await coordinator.claimVuotAiXp();
         broadcast('state', coordinator.getDashboardSnapshot());

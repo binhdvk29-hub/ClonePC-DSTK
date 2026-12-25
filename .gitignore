@@ -6,3 +6,6 @@ logs/
 *.log
 .DS_Store
 Thumbs.db
+.env
+.env.*
+*proxy-sync*.json

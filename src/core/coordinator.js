@@ -3179,9 +3179,9 @@ export class Coordinator extends EventEmitter {
       if (names.length > 1) duplicates.push({ ip, groups: names });
     }
     if (duplicates.length > 0) {
-      this._log(null, `⚠️ CẢNH BÁO TRÙNG EXIT IP: ${duplicates.map((d) => `${d.ip} (${d.groups.join(', ')})`).join(' | ')}`, 'warn');
+      this._log(null, `⚠️ CẢNH BÁO TRÙNG EXIT IP: ${duplicates.map((d) => d.groups.join(', ')).join(' | ')}`, 'warn');
     } else {
-      this._log(null, `✅ Kiểm tra ${results.length} proxy: không phát hiện trùng Exit IP (IP gốc: ${hostIp || 'không rõ'})`, 'success');
+      this._log(null, `✅ Kiểm tra ${results.length} proxy: không phát hiện trùng Exit IP`, 'success');
     }
     return { ok: true, hostIp, results, duplicates };
   }

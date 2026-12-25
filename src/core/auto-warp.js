@@ -1260,7 +1260,7 @@ export class AutoWarpManager {
     for (let i = 0; i < this.tunnels.length; i++) {
       const t = this.tunnels[i];
       if (!t.proc || t.proc.exitCode === null) continue;
-      this._log(`🔄 Auto-WARP #${t.index} bị ngắt, đang tự khởi động lại trên cổng ${t.socksPort}...`, 'warn');
+      this._log(`🔄 Auto-WARP #${t.index} bị ngắt, đang tự khởi động lại...`, 'warn');
       try {
         const restarted = await this._spawnAndVerifyProfile({
           binPath,
@@ -1283,7 +1283,7 @@ export class AutoWarpManager {
 
     for (const [gid, t] of this.customTunnels.entries()) {
       if (!t.proc || t.proc.exitCode === null) continue;
-      this._log(`🔄 WireGuard [${gid}] bị ngắt, đang tự khởi động lại trên cổng ${t.socksPort}...`, 'warn');
+      this._log(`🔄 WireGuard [${gid}] bị ngắt, đang tự khởi động lại...`, 'warn');
       try {
         const safeSlug = String(gid).replace(/[^a-zA-Z0-9_-]/g, '_');
         const restarted = await this._spawnAndVerifyProfile({

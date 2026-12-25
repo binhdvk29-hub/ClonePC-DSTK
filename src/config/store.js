@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { MAX_WARP_TUNNELS, parseWireGuardConf } from '../core/auto-warp.js';
+import { createSecretBox, isEncryptedSecret } from './secret-box.js';
 
 export const DEFAULT_GAME_URL = 'https://volamidle.vn/';
 export const MAX_ACCOUNTS_PER_IP = 2;
@@ -716,6 +717,7 @@ export class ConfigStore {
     this.dbPath = path.join(this.dataDir, 'db.json');
     this.sessionsDir = path.join(this.dataDir, 'sessions');
     this.profilesDir = path.join(this.dataDir, 'profiles');
+    this.secretBox = null;
     this.data = {
       version: 1,
       lastStatsVnDate: this._currentVnDate(),
@@ -733,8 +735,16 @@ export class ConfigStore {
     fs.mkdirSync(this.profilesDir, { recursive: true });
   }
 
+  _getSecretBox() {
+    if (!this.secretBox) {
+      this.secretBox = createSecretBox(this.dataDir);
+    }
+    return this.secretBox;
+  }
+
   load() {
     this.ensureDirs();
+    const box = this._getSecretBox();
     if (!fs.existsSync(this.dbPath)) {
       this.save();
       return this.data;
@@ -763,7 +773,10 @@ export class ConfigStore {
       }
       const accounts = Array.isArray(parsed.accounts)
         ? parsed.accounts.map((a) => {
-          const norm = normalizeAccount(a);
+          const rawPwd = String(a?.password || '');
+          const decPwd = box.decrypt(rawPwd);
+          if (rawPwd && !isEncryptedSecret(rawPwd)) migrated = true;
+          const norm = normalizeAccount({ ...a, password: decPwd });
           if (isLegacyDefaultTransferCategories(norm.transferConfig?.categories)) {
             norm.transferConfig.categories = ['dophotim'];
             migrated = true;
@@ -779,15 +792,29 @@ export class ConfigStore {
         version: 1,
         lastStatsVnDate: String(parsed.lastStatsVnDate || this._currentVnDate()),
         settings,
-        proxyGroups: proxyGroups.map((g) => ({
-          ...defaultDirectProxyGroup(),
-          ...g,
-          type: g.type || (g.id === 'direct' ? 'direct' : 'proxy'),
-          autoPool: g.type === 'wireguard' ? (g.autoPool !== false) : Boolean(g.autoPool),
-          captainAccountId: String(g.captainAccountId || '').trim(),
-          wgConfig: g.wgConfig || null,
-          maxOnline: Math.max(1, Math.min(MAX_ACCOUNTS_PER_IP, Number(g.maxOnline || MAX_ACCOUNTS_PER_IP)))
-        })),
+        proxyGroups: proxyGroups.map((g) => {
+          const rawPwd = String(g?.password || '');
+          const decPwd = box.decrypt(rawPwd);
+          if (rawPwd && !isEncryptedSecret(rawPwd)) migrated = true;
+          let wgConfig = g.wgConfig || null;
+          if (typeof wgConfig === 'string' && wgConfig) {
+            if (!isEncryptedSecret(wgConfig)) migrated = true;
+            const decWg = box.decrypt(wgConfig);
+            try { wgConfig = decWg ? JSON.parse(decWg) : null; } catch { wgConfig = null; }
+          } else if (wgConfig && typeof wgConfig === 'object') {
+            migrated = true;
+          }
+          return {
+            ...defaultDirectProxyGroup(),
+            ...g,
+            password: decPwd,
+            type: g.type || (g.id === 'direct' ? 'direct' : 'proxy'),
+            autoPool: g.type === 'wireguard' ? (g.autoPool !== false) : Boolean(g.autoPool),
+            captainAccountId: String(g.captainAccountId || '').trim(),
+            wgConfig,
+            maxOnline: Math.max(1, Math.min(MAX_ACCOUNTS_PER_IP, Number(g.maxOnline || MAX_ACCOUNTS_PER_IP)))
+          };
+        }),
         accounts,
         rareLootHistory: Array.isArray(parsed.rareLootHistory) ? parsed.rareLootHistory.slice(0, 120) : [],
         vuotAiHistory: Array.isArray(parsed.vuotAiHistory) ? parsed.vuotAiHistory.slice(0, 30) : []
@@ -801,8 +828,21 @@ export class ConfigStore {
 
   save() {
     this.ensureDirs();
+    const box = this._getSecretBox();
+    const diskData = {
+      ...this.data,
+      proxyGroups: (this.data.proxyGroups || []).map((g) => ({
+        ...g,
+        password: g.password ? box.encrypt(g.password) : '',
+        wgConfig: g.wgConfig ? box.encrypt(typeof g.wgConfig === 'string' ? g.wgConfig : JSON.stringify(g.wgConfig)) : null
+      })),
+      accounts: (this.data.accounts || []).map((a) => ({
+        ...a,
+        password: a.password ? box.encrypt(a.password) : ''
+      }))
+    };
     const tmp = `${this.dbPath}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2), 'utf8');
+    fs.writeFileSync(tmp, JSON.stringify(diskData, null, 2), 'utf8');
     fs.renameSync(tmp, this.dbPath);
   }
 

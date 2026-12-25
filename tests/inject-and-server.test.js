@@ -1552,6 +1552,16 @@ test('v1.0.35 Vuot Ai store defaults, history cap, patcher hooks, preflight & UI
     pre26.ctx.vuotAi = { room: () => ({ phase: 'active', stage: 27, mode: 'reflect', leader: true, members: [] }), mates: () => [] };
     vm.runInContext('__vlmVuotAiCombatStep(0.05);', pre26.ctx);
     assert.ok(pre26.l.petPos.t >= 0.5, 'stage 27 must hold pet cooldown >= 0.5');
+
+    // v1.0.38: high-floor tower logic (towerEnemyHpPct, curFl != best, scaling ceiling, pSig bucket & dynamic sample window)
+    assert.ok(patched.includes('towerEnemyHpPct:'));
+    assert.ok(apSrc.includes('curFl !== state.towerStuckFloor'));
+    assert.ok(apSrc.includes('curFl >= 6000 ? 35 : (curFl >= 3000 ? 25 : (curFl >= 1000 ? 15 : 8))'));
+    assert.ok(apSrc.includes('towerEnemyHpPct: (live && typeof live.towerEnemyHpPct'));
+    const coordSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'core', 'coordinator.js'), 'utf8');
+    assert.ok(coordSrc.includes('towerHpBucket'));
+    assert.ok(coordSrc.includes('getTowerSampleMs(rawAbs)'));
+    assert.ok(coordSrc.includes('inHighTowerMidBoss'));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

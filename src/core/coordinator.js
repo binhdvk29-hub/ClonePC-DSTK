@@ -24,6 +24,7 @@ import {
   BOSS_HK_SLOTS_MIN,
   TOWER_SAMPLE_MS,
   TOWER_SLOW_COOLDOWN_MS,
+  getTowerSampleMs,
   accountNeedsPhase1Daily,
   accountWantsTower,
   buildShiftPlan,
@@ -1239,11 +1240,15 @@ export class Coordinator extends EventEmitter {
         rt.goldPerMin = Math.max(0, Math.round(msg.data.goldPerMin));
       }
       if (rt.status === 'RUNNING') {
+        const towerHpBucket = (msg.data.inTower && typeof msg.data.towerEnemyHpPct === 'number' && msg.data.towerEnemyHpPct >= 0)
+          ? Math.floor(msg.data.towerEnemyHpPct / 2)
+          : '';
         const pSig = [
           msg.data.level ?? rt.lvl ?? '',
           msg.data.xp ?? '',
           msg.data.goldNow ?? '',
           msg.data.towerFloor ?? rt.towerAbsFloor ?? '',
+          towerHpBucket,
           msg.data.daTauQuest ?? '',
           msg.data.pbSummary ?? ''
         ].join('|');
@@ -1498,8 +1503,9 @@ export class Coordinator extends EventEmitter {
     }
 
     const elapsedMs = now - rt.towerMeasureStartAt;
-    if (elapsedMs >= TOWER_SAMPLE_MS) {
-      const gained = Math.max(0, effectiveToday - Math.max(0, rt.towerMeasureStartFloor));
+    const gained = Math.max(0, effectiveToday - Math.max(0, rt.towerMeasureStartFloor));
+    const sampleMs = getTowerSampleMs(rawAbs);
+    if (elapsedMs >= sampleMs || (gained >= 1 && elapsedMs >= TOWER_SAMPLE_MS)) {
       const fpm = Math.min(120, Math.round((gained / (elapsedMs / 60_000)) * 100) / 100);
       rt.towerLiveFpm = fpm;
       rt.towerSampleReady = true;
@@ -1880,20 +1886,34 @@ export class Coordinator extends EventEmitter {
         }
       }
       if (!didReload && !multiSessLocked && !rt.telemetry?.inVuotAi && !this.vuotAiState?.running && rt.lastReloadAt && Date.now() - rt.lastReloadAt >= reloadIntervalMs) {
-        const f5Check = await rt.page.evaluate("window.__pcQueryGame ? window.__pcQueryGame('f5', null, 3500) : null").catch(() => null);
-        if (f5Check && f5Check.ok === false) {
-          this._log(accountId, `⏳ Hoãn làm mới RAM (${f5Check.why || 'đang bận'})`);
-          rt.lastReloadAt = Date.now() - Math.max(0, reloadIntervalMs - 5 * 60_000);
+        const towerHpPct = rt.telemetry?.towerEnemyHpPct;
+        const inHighTowerMidBoss = Boolean(
+          rt.telemetry?.inTower &&
+          (rt.towerAbsFloor || 0) >= 1000 &&
+          typeof towerHpPct === 'number' &&
+          towerHpPct > 0 &&
+          towerHpPct <= 85
+        );
+        if (inHighTowerMidBoss && Date.now() < (rt.softReloadDeferredUntil || (Date.now() + 15 * 60_000))) {
+          if (!rt.softReloadDeferredUntil) rt.softReloadDeferredUntil = Date.now() + 15 * 60_000;
+          rt.lastReloadAt = Date.now() - Math.max(0, reloadIntervalMs - 2 * 60_000);
         } else {
-          rt.lastReloadAt = Date.now();
-          rt.overHeapStrikes = 0;
-          await rt.page.evaluate("window.__pcQueryGame ? window.__pcQueryGame('luu', null, 3500) : null").catch(() => null);
-          const snap = await rt.page.evaluate('window.__pcSnapshotStorage ? window.__pcSnapshotStorage() : null').catch(() => null);
-          if (snap) this.store.saveSessionSnapshot(accountId, snap);
-          rt.autoInstalled = false;
-          await rt.page.send('HeapProfiler.collectGarbage').catch(() => {});
-          await rt.page.send('Page.reload', { ignoreCache: false }).catch(() => {});
-          this._log(accountId, 'Soft-reload an toàn (đã lưu server) để giải phóng RAM');
+          rt.softReloadDeferredUntil = 0;
+          const f5Check = await rt.page.evaluate("window.__pcQueryGame ? window.__pcQueryGame('f5', null, 3500) : null").catch(() => null);
+          if (f5Check && f5Check.ok === false) {
+            this._log(accountId, `⏳ Hoãn làm mới RAM (${f5Check.why || 'đang bận'})`);
+            rt.lastReloadAt = Date.now() - Math.max(0, reloadIntervalMs - 5 * 60_000);
+          } else {
+            rt.lastReloadAt = Date.now();
+            rt.overHeapStrikes = 0;
+            await rt.page.evaluate("window.__pcQueryGame ? window.__pcQueryGame('luu', null, 3500) : null").catch(() => null);
+            const snap = await rt.page.evaluate('window.__pcSnapshotStorage ? window.__pcSnapshotStorage() : null').catch(() => null);
+            if (snap) this.store.saveSessionSnapshot(accountId, snap);
+            rt.autoInstalled = false;
+            await rt.page.send('HeapProfiler.collectGarbage').catch(() => {});
+            await rt.page.send('Page.reload', { ignoreCache: false }).catch(() => {});
+            this._log(accountId, 'Soft-reload an toàn (đã lưu server) để giải phóng RAM');
+          }
         }
       }
     } catch (err) {

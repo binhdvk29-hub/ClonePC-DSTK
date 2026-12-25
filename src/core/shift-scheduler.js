@@ -256,6 +256,12 @@ export function accountNeedsPhase1Daily(account, vnDate) {
 }
 
 export const TOWER_SAMPLE_MS = 3 * 60_000;
+export function getTowerSampleMs(absFloor = 0) {
+  const f = Number(absFloor) || 0;
+  if (f >= 3000) return 10 * 60_000;
+  if (f >= 1000) return 6 * 60_000;
+  return TOWER_SAMPLE_MS;
+}
 export const TOWER_EVAL_MIN_AGE_MS = 24 * 60 * 60 * 1000;
 export const TOWER_MIN_SPEED_GAIN_RATIO = 1.15;
 export const TOWER_MIN_SPEED_GAIN_ABS = 0.5;
@@ -779,6 +785,14 @@ export function selectTowerSpeedSwapPlan({
     if (!rt.towerSampleReady || typeof rt.towerLiveFpm !== 'number' || rt.towerLiveFpm < 0) continue;
     const curFloor = Number(rt.towerLatestFloor ?? -1);
     if (curFloor >= TOWER_PROTECT_FLOOR) continue;
+    const midBossHighTower = Boolean(
+      rt.telemetry?.inTower &&
+      Number(rt.telemetry?.towerFloor || rt.towerAbsFloor || 0) >= 1000 &&
+      typeof rt.telemetry?.towerEnemyHpPct === 'number' &&
+      rt.telemetry.towerEnemyHpPct > 0 &&
+      rt.telemetry.towerEnemyHpPct < 80
+    );
+    if (midBossHighTower) continue;
     slowRunning.push({
       acc,
       rt,

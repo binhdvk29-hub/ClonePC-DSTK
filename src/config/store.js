@@ -1794,11 +1794,21 @@ export class ConfigStore {
     return path.join(this.sessionsDir, `${safe}.json`);
   }
 
+  _stripVolatileSessionKeys(obj) {
+    if (!obj || typeof obj !== 'object') return obj;
+    const clean = { ...obj };
+    delete clean.h5_ipdu;
+    for (const k of Object.keys(clean)) {
+      if (k.startsWith('vltk_reward_pending:')) delete clean[k];
+    }
+    return clean;
+  }
+
   loadSessionSnapshot(accId) {
     const p = this.sessionFilePath(accId);
     if (!fs.existsSync(p)) return null;
     try {
-      return JSON.parse(fs.readFileSync(p, 'utf8'));
+      return this._stripVolatileSessionKeys(JSON.parse(fs.readFileSync(p, 'utf8')));
     } catch {
       return null;
     }
@@ -1807,8 +1817,7 @@ export class ConfigStore {
   saveSessionSnapshot(accId, snapshot) {
     if (!snapshot || typeof snapshot !== 'object') return;
     this.ensureDirs();
-    const clean = { ...snapshot };
-    delete clean.h5_ipdu;
+    const clean = this._stripVolatileSessionKeys(snapshot);
     const p = this.sessionFilePath(accId);
     fs.writeFileSync(p, JSON.stringify(clean), 'utf8');
   }

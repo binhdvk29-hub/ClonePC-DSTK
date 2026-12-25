@@ -1568,6 +1568,29 @@ test('v1.0.35 Vuot Ai store defaults, history cap, patcher hooks, preflight & UI
     assert.ok(apSrc.includes('state.knbDoneDate'));
     assert.ok(apSrc.includes('live.enemyCount <= 0 || live.dead || live.inTransition'));
     assert.ok(patched.includes('window.__VLM_KNB_CACHE__'));
+
+    // v1.0.40: clear stale vltk_reward_pending:* on reward blocker recovery & strip from session snapshots
+    assert.ok(apSrc.includes('function clearStaleRewardPendingKeys()'));
+    assert.ok(apSrc.includes("k.startsWith('vltk_reward_pending:')"));
+    assert.ok(!apSrc.includes('Khóa giao dịch lặp 3 lần — tạm dừng tự reload'));
+    store.saveSessionSnapshot(acc1.id, {
+      ok_key: '1',
+      h5_ipdu: 'drop-me',
+      'vltk_reward_pending:u123': '{"url":"/api/ktc/buy"}'
+    });
+    const loadedSnap = store.loadSessionSnapshot(acc1.id);
+    assert.equal(loadedSnap.ok_key, '1');
+    assert.equal('h5_ipdu' in loadedSnap, false);
+    assert.equal('vltk_reward_pending:u123' in loadedSnap, false);
+    // Simulate legacy poisoned file on disk -> loadSessionSnapshot auto-heals it
+    fs.writeFileSync(
+      store.sessionFilePath(acc1.id),
+      JSON.stringify({ ok_key: '2', 'vltk_reward_pending:u999': '{"x":1}' }),
+      'utf8'
+    );
+    const healedSnap = store.loadSessionSnapshot(acc1.id);
+    assert.equal(healedSnap.ok_key, '2');
+    assert.equal('vltk_reward_pending:u999' in healedSnap, false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

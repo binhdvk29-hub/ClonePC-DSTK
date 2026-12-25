@@ -3606,8 +3606,8 @@ export class Coordinator extends EventEmitter {
       if (String(rt.stallAlert || '').includes('Khóa giao dịch')) {
         issues.push(`${label}: đang bị khóa giao dịch (${rt.stallAlert}).`);
       }
-      if (typeof rt.gold === 'number' && rt.gold >= 0 && rt.gold < 100) {
-        issues.push(`${label}: thiếu Vạn (${rt.gold}v < 100v).`);
+      if (typeof rt.gold === 'number' && rt.gold >= 0 && rt.gold < 500) {
+        issues.push(`${label}: thiếu Vạn (${rt.gold}v < 500v để mua Cửu Chuyển Ải 27).`);
       }
       if (pay && typeof rt.knb === 'number' && rt.knb < 100) {
         issues.push(`${label}: thiếu KNB (${rt.knb} < 100) cho lượt mua.`);

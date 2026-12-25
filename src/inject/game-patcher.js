@@ -1539,6 +1539,10 @@ function __vlmVuotAiCombatStep(dt) {
     const hpNow = Number(l.life != null ? l.life : (l.hp != null ? l.hp : hpMax));
     const hpRatio = hpNow / hpMax;
     const isReflect = meta.mode === "reflect" || meta.stage === 27;
+    const isPreReflect = Boolean(
+      meta.stage === 26 && meta.room && Number(meta.room.stageMaxHp) > 0 &&
+      (Number(meta.room.stageHp) / Number(meta.room.stageMaxHp)) <= 0.15
+    );
 
     // 3. Tự bám theo Đội trưởng (giữ đội hình gom quái & nhận đủ aura Nga Mi)
     if (followLeader && typeof v !== "undefined" && v && !(l.deadT > 0) && !(l.stunT > 0)) {
@@ -1593,8 +1597,8 @@ function __vlmVuotAiCombatStep(dt) {
       }
     }
 
-    // 4. Chống phản dame Ải 27 cho MỌI môn phái (mặc định BẬT, ưu tiên sống 100%)
-    if (autoAntiReflect && isReflect) {
+    // 4. Chống phản dame Ải 27 (kích hoạt sớm từ cuối Ải 26 <=15% HP để chặn độc/đạn AoE lan sang)
+    if (autoAntiReflect && (isReflect || isPreReflect)) {
       // 4a. Tắt toàn bộ vòng sáng gây sát thương trong Yn (gồm [69] Vô Hình Độc)
       const ynKeys = (typeof Yn !== "undefined" && Yn) ? Object.keys(Yn) : ["69"];
       for (const k of ynKeys) {
@@ -1609,7 +1613,7 @@ function __vlmVuotAiCombatStep(dt) {
         }
       }
 
-      // 4b. Khóa xoay chiêu W9() & tự chọn chiêu đơn mục tiêu / "basic" ngay khi vào Ải 27
+      // 4b. Khóa xoay chiêu W9() & tự chọn chiêu đơn mục tiêu / "basic"
       if (!st.reflectSwitched) {
         st.origMain = o.main;
         st.origMainLock = o.mainLock;
@@ -1625,8 +1629,13 @@ function __vlmVuotAiCombatStep(dt) {
         if (o.mainLock !== true) { o.mainLock = true; l.dirty = true; }
       }
 
-      // 4c. Cứu sinh khẩn cấp khi HP < 65%: ép "basic" + khóa đánh chờ hồi >= 90%
-      if (hpRatio < 0.65) {
+      // 4c. Tạm giữ đòn pet trên Ải 27 để tránh pet kích hoạt phản đòn
+      if (isReflect && l.petPos && (Number(l.petPos.t) || 0) < 0.5) {
+        l.petPos.t = 0.5;
+      }
+
+      // 4d. Cứu sinh khẩn cấp khi HP < 65% trên Ải 27: ép "basic" + khóa đánh chờ hồi >= 90%
+      if (isReflect && hpRatio < 0.65) {
         if (o.main !== "basic") {
           o.main = "basic";
           o.mainLock = true;
@@ -1636,32 +1645,34 @@ function __vlmVuotAiCombatStep(dt) {
         st.vaHold = true;
       }
 
-      const picked = st.pickedReflect || { id: o.main, estTargets: 1, hasLeech: false };
-      const singleClean = (Number(picked.estTargets) || 1) === 1;
-      const holdBelow = (singleClean && picked.hasLeech) ? 0.72 : 0.82;
-      const releaseAt = (singleClean && picked.hasLeech) ? 0.88 : 0.92;
-      const potWaiting = Boolean(l.potCd && l.potCd.life > 0.05 && hpRatio < 0.90);
+      if (isReflect) {
+        const picked = st.pickedReflect || { id: o.main, estTargets: 1, hasLeech: false };
+        const singleClean = (Number(picked.estTargets) || 1) === 1;
+        const holdBelow = (singleClean && picked.hasLeech) ? 0.72 : 0.82;
+        const releaseAt = (singleClean && picked.hasLeech) ? 0.88 : 0.92;
+        const potWaiting = Boolean(l.potCd && l.potCd.life > 0.05 && hpRatio < 0.90);
 
-      if (hpRatio < holdBelow) st.vaHold = true;
-      else if (hpRatio >= releaseAt) st.vaHold = false;
+        if (hpRatio < holdBelow) st.vaHold = true;
+        else if (hpRatio >= releaseAt) st.vaHold = false;
 
-      if (st.vaHold || potWaiting) {
-        l.atkT = Math.max(Number(l.atkT) || 0, 0.35);
-      } else {
-        const minGapMs = (Number(picked.estTargets) || 1) > 1
-          ? Number(picked.estTargets) * 450
-          : (picked.hasLeech ? 420 : 650);
-        const nowMs = Date.now();
-        if ((Number(l.atkT) || 0) <= 0.05) {
-          const gap = nowMs - (st.lastPulseAt || 0);
-          if (gap < minGapMs) {
-            l.atkT = Math.max(Number(l.atkT) || 0, (minGapMs - gap) / 1000);
-          } else {
-            st.lastPulseAt = nowMs;
+        if (st.vaHold || potWaiting) {
+          l.atkT = Math.max(Number(l.atkT) || 0, 0.35);
+        } else {
+          const minGapMs = (Number(picked.estTargets) || 1) > 1
+            ? Number(picked.estTargets) * 450
+            : (picked.hasLeech ? 420 : 650);
+          const nowMs = Date.now();
+          if ((Number(l.atkT) || 0) <= 0.05) {
+            const gap = nowMs - (st.lastPulseAt || 0);
+            if (gap < minGapMs) {
+              l.atkT = Math.max(Number(l.atkT) || 0, (minGapMs - gap) / 1000);
+            } else {
+              st.lastPulseAt = nowMs;
+            }
           }
         }
       }
-    } else if (meta.stage > 0 && meta.stage !== 27 && meta.mode !== "reflect") {
+    } else if (meta.stage > 0 && meta.stage !== 27 && meta.mode !== "reflect" && !isPreReflect) {
       st.vaHold = false;
       st.pickedReflect = null;
       if (o.auraOff && st.savedAuraOff) {

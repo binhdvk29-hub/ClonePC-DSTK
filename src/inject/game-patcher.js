@@ -781,7 +781,13 @@ window.__VLM_GAME_STATE__ = {
     const aroundActive = safe(function () { return typeof localAroundEnabled === "function" && !!localAroundEnabled(); }, false);
     const ldtMua = safe(function () { return typeof C4 === "function" ? (C4().n | 0) : 0; }, 0);
     const ldtMax = safe(function () { return typeof T4 === "number" ? (T4 | 0) : 100; }, 100);
-    const knbBoughtToday = safe(function () { return typeof Ji === "function" ? (Ji().n | 0) : 0; }, 0);
+    const knbBoughtToday = safe(function () {
+      const localUsed = typeof Ji === "function" ? (Ji().n | 0) : 0;
+      const c = window.__VLM_KNB_CACHE__;
+      const day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+      if (c && c.day === day && typeof c.used === "number") return Math.max(localUsed, c.used | 0);
+      return localUsed;
+    }, 0);
     const knbDailyLimit = safe(function () { return typeof q7 === "number" ? (q7 | 0) : 1000; }, 1000);
     const dgRunsLeft = safe(function () {
       if (typeof l2 === "undefined" || !Array.isArray(l2) || typeof Io !== "function" || typeof So !== "function") return -1;
@@ -1285,6 +1291,8 @@ window.__VLM_GAME_ACTIONS__ = {
           if (typeof res.balance === "number") knb = res.balance;
           if (typeof res.used === "number") used = res.used | 0;
           if (typeof res.limit === "number") limit = res.limit | 0;
+          const day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+          window.__VLM_KNB_CACHE__ = { day: day, used: used, limit: limit };
         }
       } catch (_) {}
     }
@@ -1305,7 +1313,15 @@ window.__VLM_GAME_ACTIONS__ = {
     window.__vlmKnbBuyBusy = true;
     try {
       const res = await Ba("knb", amt);
-      return { ok: Boolean(res && (typeof res !== "number" || res > 0)), bought: amt };
+      const ok = Boolean(res && (typeof res !== "number" || res > 0));
+      if (ok) {
+        const day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+        const prev = window.__VLM_KNB_CACHE__;
+        const baseUsed = (prev && prev.day === day && typeof prev.used === "number") ? prev.used : (typeof Ji === "function" ? (Ji().n | 0) : 0);
+        const srvUsed = (res && typeof res === "object" && typeof res.used === "number") ? (res.used | 0) : (baseUsed + amt);
+        window.__VLM_KNB_CACHE__ = { day: day, used: srvUsed, limit: limit };
+      }
+      return { ok: ok, bought: amt };
     } catch (err) {
       return { ok: false, reason: String(err && err.message ? err.message : err) };
     } finally {

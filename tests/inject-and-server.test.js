@@ -1562,6 +1562,12 @@ test('v1.0.35 Vuot Ai store defaults, history cap, patcher hooks, preflight & UI
     assert.ok(coordSrc.includes('towerHpBucket'));
     assert.ok(coordSrc.includes('getTowerSampleMs(rawAbs)'));
     assert.ok(coordSrc.includes('inHighTowerMidBoss'));
+
+    // v1.0.39: exchange KNB directly inside tower + server KNB cache + enemyCount guard for stuckByNoDmg
+    assert.ok(!apSrc.includes('Rời Tháp để đổi'), 'must never exit Tower just to exchange KNB');
+    assert.ok(apSrc.includes('state.knbDoneDate'));
+    assert.ok(apSrc.includes('live.enemyCount <= 0 || live.dead || live.inTransition'));
+    assert.ok(patched.includes('window.__VLM_KNB_CACHE__'));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

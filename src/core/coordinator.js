@@ -103,6 +103,23 @@ export class Coordinator extends EventEmitter {
     this._recordedMissSlotIds = new Set();
     this._bossKillStats = { date: '', slotId: '', slotDurationsSec: [], todayDurationsSec: [] };
     this._bossStepDebounceTimer = null;
+    this.vuotAiState = {
+      running: false,
+      phase: 'idle',
+      code: '',
+      stage: 0,
+      mode: '',
+      pay: false,
+      leaderId: '',
+      memberIds: [],
+      lastRefreshAt: 0,
+      snapshots: {},
+      preflightIssues: [],
+      startedAt: 0,
+      completedAt: 0,
+      lastError: ''
+    };
+    this._vuotAiMonitorTimer = null;
     this._towerSlowCooldownUntil = new Map();
     this._lastPhaseBanner = '';
     this._tickTimer = null;
@@ -1812,6 +1829,8 @@ export class Coordinator extends EventEmitter {
       if (
         !didReload &&
         !multiSessLocked &&
+        !rt.telemetry?.inVuotAi &&
+        !this.vuotAiState?.running &&
         wantsTower &&
         probe.phase === 'IN_GAME' &&
         rt.startedAt &&
@@ -1833,7 +1852,7 @@ export class Coordinator extends EventEmitter {
       }
       if (!didReload && !multiSessLocked && !activeBossWin && !rt.transferInProgress &&
           probe.phase === 'IN_GAME' && rt.status === 'RUNNING' &&
-          !rt.telemetry?.inWorldBossArena && rt.startedAt &&
+          !rt.telemetry?.inWorldBossArena && !rt.telemetry?.inVuotAi && !this.vuotAiState?.running && rt.startedAt &&
           Date.now() - rt.startedAt >= Math.max(3, Number(settings.stallWatchdogMinutes) || 10) * 60_000 &&
           rt.progressChangedAt > 0) {
         const stallMin = Math.max(3, Number(settings.stallWatchdogMinutes) || 10);
@@ -1860,7 +1879,7 @@ export class Coordinator extends EventEmitter {
           }
         }
       }
-      if (!didReload && !multiSessLocked && rt.lastReloadAt && Date.now() - rt.lastReloadAt >= reloadIntervalMs) {
+      if (!didReload && !multiSessLocked && !rt.telemetry?.inVuotAi && !this.vuotAiState?.running && rt.lastReloadAt && Date.now() - rt.lastReloadAt >= reloadIntervalMs) {
         const f5Check = await rt.page.evaluate("window.__pcQueryGame ? window.__pcQueryGame('f5', null, 3500) : null").catch(() => null);
         if (f5Check && f5Check.ok === false) {
           this._log(accountId, `⏳ Hoãn làm mới RAM (${f5Check.why || 'đang bận'})`);
@@ -2366,6 +2385,9 @@ export class Coordinator extends EventEmitter {
     }
 
     const useBossWindow = bossWin.active && this._completedBossSlotId !== bossWin.slotId;
+    if (!useBossWindow) {
+      this._maybeTriggerVuotAiSchedule(vnClock);
+    }
 
     // Branch 1: Boss Hoàng Kim Preemption (30m relay, Auto Party Farm, Methods A & B)
     if (useBossWindow) {
@@ -3348,6 +3370,8 @@ export class Coordinator extends EventEmitter {
         bossQueue: queuePreview.bossQueue
       },
       rareLootHistory: this.store.listRareLootHistory(),
+      vuotAi: this.getVuotAiPublicState(),
+      vuotAiHistory: this.store.listVuotAiHistory(),
       latestChristmasShop: this.latestChristmasShop || [],
       queueSummary: {
         vnDate,
@@ -3519,15 +3543,360 @@ export class Coordinator extends EventEmitter {
     }
   }
 
+  _getVuotAiConfig() {
+    return this.store.getSettings().vuotAi || {};
+  }
+
+  _getVuotAiTeam(vaCfg = null) {
+    const cfg = vaCfg || this._getVuotAiConfig();
+    const enabledAccs = this.store.listAccounts().filter((a) => a.enabled);
+    const validIds = new Set(enabledAccs.map((a) => a.id));
+    let members = Array.isArray(cfg.memberAccountIds)
+      ? [...new Set(cfg.memberAccountIds.filter((id) => validIds.has(id)))].slice(0, 6)
+      : [];
+    let leaderId = cfg.leaderAccountId && validIds.has(cfg.leaderAccountId) ? cfg.leaderAccountId : '';
+    if (leaderId && !members.includes(leaderId)) {
+      members = [leaderId, ...members].slice(0, 6);
+    }
+    if (!leaderId && members.length > 0) leaderId = members[0];
+    return { leaderId, memberIds: members };
+  }
+
+  getVuotAiPublicState() {
+    const cfg = this._getVuotAiConfig();
+    const team = this._getVuotAiTeam(cfg);
+    return {
+      ...this.vuotAiState,
+      leaderId: this.vuotAiState.leaderId || team.leaderId,
+      memberIds: this.vuotAiState.memberIds?.length ? this.vuotAiState.memberIds : team.memberIds,
+      preflight: this.checkVuotAiPreflight({ pay: false })
+    };
+  }
+
+  checkVuotAiPreflight({ pay = false, nowMs = Date.now() } = {}) {
+    const vnClock = getVnClock(nowMs);
+    const vnDate = vnClock.vnDate;
+    const vnMins = vnClock.curMin;
+    const cfg = this._getVuotAiConfig();
+    const { leaderId, memberIds } = this._getVuotAiTeam(cfg);
+    const issues = [];
+    const warnings = [];
+
+    if ((vnMins >= 11 * 60 + 55 && vnMins <= 12 * 60 + 15) || (vnMins >= 19 * 60 + 55 && vnMins <= 20 * 60 + 15)) {
+      issues.push('Đang trong khung giờ Boss Hoàng Kim (11:55–12:15 hoặc 19:55–20:15 VN).');
+    }
+    if (pay && cfg.paidRequireClear29 !== false && cfg.paidBlockedTodayDate === vnDate) {
+      issues.push('Hôm nay đã khóa lượt mua 100 Kim vì lượt trước chưa qua Ải 29.');
+    }
+    if (!leaderId || memberIds.length === 0) {
+      issues.push('Chưa chọn Đội trưởng và thành viên Vượt Ải.');
+    }
+    for (const id of memberIds) {
+      const acc = this.store.getAccount(id);
+      if (!acc) continue;
+      const rt = this.workers.get(id);
+      const label = rt?.charName || acc.charName || acc.username;
+      if (!rt || rt.status !== 'RUNNING') {
+        issues.push(`${label}: chưa online (RUNNING).`);
+        continue;
+      }
+      if (rt.proxyDead) {
+        issues.push(`${label}: Proxy mất kết nối.`);
+      }
+      if (String(rt.stallAlert || '').includes('Khóa giao dịch')) {
+        issues.push(`${label}: đang bị khóa giao dịch (${rt.stallAlert}).`);
+      }
+      if (typeof rt.gold === 'number' && rt.gold >= 0 && rt.gold < 100) {
+        issues.push(`${label}: thiếu Vạn (${rt.gold}v < 100v).`);
+      }
+      if (pay && typeof rt.knb === 'number' && rt.knb < 100) {
+        issues.push(`${label}: thiếu KNB (${rt.knb} < 100) cho lượt mua.`);
+      }
+      if (rt.telemetry?.inWorldBossArena) {
+        warnings.push(`${label}: đang trong Boss Thế Giới.`);
+      }
+    }
+    return { ok: issues.length === 0, issues, warnings, leaderId, memberIds, vnDate };
+  }
+
+  async _syncVuotAiCfg(rt, cfg) {
+    if (!rt?.page) return;
+    const payload = JSON.stringify({
+      autoAntiReflect: cfg.autoAntiReflect !== false,
+      potHpPct: Math.max(50, Math.min(99, Number(cfg.potHpPct) || 95))
+    });
+    await rt.page.evaluate(`window.__VLM_VUOT_AI__ && window.__VLM_VUOT_AI__.setCfg(${payload})`).catch(() => null);
+  }
+
+  async _evalVuotAi(accountId, expr) {
+    const rt = this.workers.get(accountId);
+    if (!rt || rt.status !== 'RUNNING' || !rt.page) {
+      return { ok: false, error: 'offline' };
+    }
+    try {
+      const res = await rt.page.evaluate(expr);
+      return res && typeof res === 'object' ? res : { ok: Boolean(res), value: res };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    }
+  }
+
+  async refreshVuotAiState() {
+    const cfg = this._getVuotAiConfig();
+    const { leaderId, memberIds } = this._getVuotAiTeam(cfg);
+    const snapshots = {};
+    let maxStage = this.vuotAiState.stage || 0;
+    let activeMode = '';
+    let activePhase = 'idle';
+    let roomCode = '';
+    for (const id of memberIds) {
+      const rt = this.workers.get(id);
+      if (rt?.status === 'RUNNING' && rt.page) {
+        await this._syncVuotAiCfg(rt, cfg);
+        const snap = await this._evalVuotAi(id, 'window.__VLM_VUOT_AI__ ? window.__VLM_VUOT_AI__.getSnapshot() : { ok: false, error: "no_bridge" }');
+        snapshots[id] = snap;
+        if (snap?.ok && (snap.inVuotAi || snap.phase === 'active' || snap.phase === 'lobby')) {
+          activePhase = snap.phase || 'active';
+          if (snap.code && !roomCode) roomCode = String(snap.code);
+          if ((Number(snap.stage) || 0) >= maxStage) {
+            maxStage = Number(snap.stage) || 0;
+            activeMode = String(snap.mode || '');
+          }
+        }
+      } else {
+        snapshots[id] = { ok: false, error: 'offline' };
+      }
+    }
+    const pf = this.checkVuotAiPreflight({ pay: false });
+    this.vuotAiState = {
+      ...this.vuotAiState,
+      leaderId,
+      memberIds,
+      snapshots,
+      preflightIssues: pf.issues,
+      lastRefreshAt: Date.now(),
+      phase: activePhase,
+      code: roomCode || (activePhase === 'idle' ? '' : this.vuotAiState.code),
+      stage: activePhase === 'idle' ? 0 : maxStage,
+      mode: activeMode
+    };
+    this._emitState();
+    return this.getVuotAiPublicState();
+  }
+
+  _startVuotAiMonitor() {
+    if (this._vuotAiMonitorTimer) clearInterval(this._vuotAiMonitorTimer);
+    let sawActive = false;
+    let peakStage = 0;
+    const startedAt = this.vuotAiState.startedAt || Date.now();
+    this._vuotAiMonitorTimer = setInterval(async () => {
+      try {
+        if (!this.vuotAiState.running) {
+          clearInterval(this._vuotAiMonitorTimer);
+          this._vuotAiMonitorTimer = null;
+          return;
+        }
+        const st = await this.refreshVuotAiState();
+        if (st.phase === 'active') {
+          sawActive = true;
+          peakStage = Math.max(peakStage, Number(st.stage) || 0);
+        }
+        const elapsedMs = Date.now() - startedAt;
+        if ((sawActive && st.phase === 'idle') || elapsedMs > 16 * 60_000) {
+          clearInterval(this._vuotAiMonitorTimer);
+          this._vuotAiMonitorTimer = null;
+          await this._finishVuotAiRun(peakStage);
+        }
+      } catch {}
+    }, 5000);
+  }
+
+  async _finishVuotAiRun(peakStage) {
+    const cfg = this._getVuotAiConfig();
+    const vnDate = getVnClock().vnDate;
+    const cleared29 = Number(peakStage) >= 29;
+    const pay = Boolean(this.vuotAiState.pay);
+    const oldCode = this.vuotAiState.code || '';
+    const members = (this.vuotAiState.memberIds || []).map((id) => {
+      const a = this.store.getAccount(id);
+      return a?.charName || a?.username || id;
+    });
+    this.vuotAiState.running = false;
+    this.vuotAiState.phase = 'idle';
+    this.vuotAiState.completedAt = Date.now();
+    this.vuotAiState.stage = 0;
+    this.vuotAiState.code = '';
+    if (!cleared29 && cfg.paidRequireClear29 !== false) {
+      this.store.updateSettings({ vuotAi: { ...cfg, paidBlockedTodayDate: vnDate } });
+    }
+    this.store.addVuotAiHistory({
+      at: Date.now(),
+      vnDate,
+      pay,
+      stageReached: peakStage,
+      cleared29,
+      code: oldCode,
+      members,
+      status: cleared29 ? 'clear29' : (peakStage > 0 ? 'partial' : 'ended'),
+      note: cleared29 ? 'Hoàn thành 29/29 ải!' : `Dừng ở ải ${peakStage}/29`
+    });
+    this._log(null, `⛩️ Vượt Ải kết thúc: đạt ải ${peakStage}/29 (${pay ? 'lượt 100 Kim' : 'miễn phí'})`, cleared29 ? 'success' : 'warn');
+    if (cfg.autoClaimXpAndMail !== false) {
+      await this.claimVuotAiXp().catch(() => {});
+    }
+    if (cfg.autoOpenChests) {
+      await this.openVuotAiChests(1).catch(() => {});
+    }
+    this._emitState();
+  }
+
+  async startVuotAiRun({ pay = false, force = false } = {}) {
+    if (this.vuotAiState.running) {
+      return { ok: false, error: 'Đang có lượt Vượt Ải đang chạy.' };
+    }
+    const cfg = this._getVuotAiConfig();
+    const pf = this.checkVuotAiPreflight({ pay });
+    if (!force && !pf.ok) {
+      this.vuotAiState.lastError = pf.issues[0] || 'Không đạt pre-flight';
+      this.vuotAiState.preflightIssues = pf.issues;
+      this._emitState();
+      return { ok: false, issues: pf.issues, error: pf.issues[0] };
+    }
+    const { leaderId, memberIds } = pf;
+    if (!leaderId || memberIds.length === 0) {
+      return { ok: false, error: 'Chưa cấu hình Đội trưởng/Thành viên Vượt Ải.' };
+    }
+    for (const id of memberIds) {
+      await this._syncVuotAiCfg(this.workers.get(id), cfg);
+      await this._evalVuotAi(id, 'window.__VLM_VUOT_AI__ && window.__VLM_VUOT_AI__.leaveInstances()');
+    }
+    const openRes = await this._evalVuotAi(leaderId, `window.__VLM_VUOT_AI__ ? window.__VLM_VUOT_AI__.openRoom(true, ${Boolean(pay)}) : { ok: false, error: "no_bridge" }`);
+    const code = String(openRes?.data?.code || openRes?.data?.room?.code || openRes?.code || '').trim();
+    if (!openRes?.ok || !code) {
+      const errMsg = String(openRes?.error || openRes?.data?.error || 'Không mở được phòng Vượt Ải.');
+      this.vuotAiState.lastError = errMsg;
+      this._emitState();
+      return { ok: false, error: errMsg, detail: openRes };
+    }
+    this.vuotAiState = {
+      ...this.vuotAiState,
+      running: true,
+      phase: 'lobby',
+      code,
+      stage: 0,
+      mode: '',
+      pay: Boolean(pay),
+      leaderId,
+      memberIds,
+      startedAt: Date.now(),
+      lastError: ''
+    };
+    this._log(leaderId, `⛩️ Đã mở phòng Vượt Ải mã ${code} (${memberIds.length} thành viên, ${pay ? '100 Kim' : 'miễn phí'})`);
+    this._emitState();
+
+    const others = memberIds.filter((id) => id !== leaderId);
+    for (const id of others) {
+      await new Promise((r) => setTimeout(r, 400 + Math.floor(Math.random() * 400)));
+      const jr = await this._evalVuotAi(id, `window.__VLM_VUOT_AI__ ? window.__VLM_VUOT_AI__.joinRoom(${JSON.stringify(code)}, ${Boolean(pay)}) : { ok: false }`);
+      if (!jr?.ok) {
+        this._log(id, `⚠️ Vào phòng ${code} thất bại: ${jr?.error || jr?.data?.error || 'unknown'}`, 'warn');
+      }
+    }
+
+    const deadline = Date.now() + 20_000;
+    while (Date.now() < deadline && others.length > 0) {
+      const snap = await this._evalVuotAi(leaderId, 'window.__VLM_VUOT_AI__ ? window.__VLM_VUOT_AI__.getSnapshot() : null');
+      const count = Array.isArray(snap?.members) ? snap.members.length : 0;
+      if (count >= memberIds.length) break;
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+
+    const startRes = await this._evalVuotAi(leaderId, 'window.__VLM_VUOT_AI__ ? window.__VLM_VUOT_AI__.startRoom() : { ok: false }');
+    if (!startRes?.ok) {
+      this.vuotAiState.running = false;
+      this.vuotAiState.phase = 'idle';
+      this.vuotAiState.lastError = String(startRes?.error || startRes?.data?.error || 'Không thể bắt đầu Vượt Ải.');
+      this._emitState();
+      return { ok: false, error: this.vuotAiState.lastError, detail: startRes };
+    }
+    this.vuotAiState.phase = 'active';
+    this._startVuotAiMonitor();
+    this._emitState();
+    return { ok: true, code, pay: Boolean(pay), memberIds };
+  }
+
+  async leaveVuotAiRun() {
+    if (this._vuotAiMonitorTimer) {
+      clearInterval(this._vuotAiMonitorTimer);
+      this._vuotAiMonitorTimer = null;
+    }
+    const { memberIds } = this._getVuotAiTeam();
+    for (const id of memberIds) {
+      await this._evalVuotAi(id, 'window.__VLM_VUOT_AI__ && window.__VLM_VUOT_AI__.leaveRoom()');
+    }
+    this.vuotAiState.running = false;
+    this.vuotAiState.phase = 'idle';
+    this.vuotAiState.code = '';
+    this.vuotAiState.stage = 0;
+    this._log(null, '⛩️ Đã rời/hủy phòng Vượt Ải cho toàn đội.');
+    this._emitState();
+    return { ok: true };
+  }
+
+  async claimVuotAiXp() {
+    const { memberIds } = this._getVuotAiTeam();
+    const results = [];
+    for (const id of memberIds) {
+      const r = await this._evalVuotAi(id, 'window.__VLM_VUOT_AI__ ? window.__VLM_VUOT_AI__.claimXp() : { ok: false }');
+      results.push({ accountId: id, ...r });
+    }
+    this._log(null, `⛩️ Đã gửi lệnh nhận EXP Vượt Ải cho ${results.length} acc.`);
+    return { ok: true, results };
+  }
+
+  async openVuotAiChests(count = 1) {
+    const { memberIds } = this._getVuotAiTeam();
+    const qty = Math.max(1, Math.min(20, Math.floor(Number(count) || 1)));
+    const results = [];
+    for (const id of memberIds) {
+      const snap = this.vuotAiState.snapshots?.[id];
+      if (snap && (snap.chests <= 0 || snap.keys <= 0)) continue;
+      const r = await this._evalVuotAi(id, `window.__VLM_VUOT_AI__ ? window.__VLM_VUOT_AI__.openChests(${qty}) : { ok: false }`);
+      results.push({ accountId: id, ...r });
+    }
+    this._log(null, `⛩️ Đã thử mở Rương Vượt Ải (${qty}) cho ${results.length} acc đủ Chìa Khóa.`);
+    return { ok: true, results };
+  }
+
+  _maybeTriggerVuotAiSchedule(vnClock) {
+    const cfg = this._getVuotAiConfig();
+    if (!cfg.enabled || cfg.scheduleMode !== 'TIME') return;
+    if (this.vuotAiState.running) return;
+    if (cfg.lastRunDate === vnClock.vnDate) return;
+    const target = String(cfg.scheduleTime || '21:00').trim();
+    const m = target.match(/^([01]\d|2[0-3]):([0-5]\d)$/);
+    if (!m) return;
+    const tMins = Number(m[1]) * 60 + Number(m[2]);
+    const nowMins = Number(vnClock.curMin);
+    if (nowMins < tMins || nowMins > tMins + 2) return;
+    const pf = this.checkVuotAiPreflight({ pay: false });
+    if (!pf.ok) return;
+    this.store.updateSettings({ vuotAi: { ...cfg, lastRunDate: vnClock.vnDate } });
+    this._log(null, `⏰ Đến giờ hẹn Vượt Ải (${target} VN) — tự động lập phòng & xuất trận!`);
+    this.startVuotAiRun({ pay: false }).catch(() => {});
+  }
+
   async shutdown() {
     if (this._tickTimer) clearInterval(this._tickTimer);
     if (this._snapshotTimer) clearInterval(this._snapshotTimer);
     if (this._memTimer) clearInterval(this._memTimer);
     if (this._bossStepDebounceTimer) clearTimeout(this._bossStepDebounceTimer);
+    if (this._vuotAiMonitorTimer) clearInterval(this._vuotAiMonitorTimer);
     this._tickTimer = null;
     this._snapshotTimer = null;
     this._memTimer = null;
     this._bossStepDebounceTimer = null;
+    this._vuotAiMonitorTimer = null;
     await this.stopAll();
   }
 }

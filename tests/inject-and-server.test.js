@@ -88,7 +88,7 @@ test('patchGameScriptSource patches real volamidle.vn game.js cleanly when avail
   assert.equal(patched.includes('__vlmOrbitTowerActive'), true);
   assert.equal(patched.includes('!__vlmBlockTowerMount() && Ka(!0, !0)'), true);
   assert.equal(patched.includes('S3() && !__vlmBlockTowerMount()'), true);
-  assert.equal(patched.includes('__vlmTowerKiteStep(A);\n  ($1() && Ah(A),'), true);
+  assert.equal(patched.includes('__vlmTowerKiteStep(A);\n  if (typeof __vlmVuotAiCombatStep === "function") __vlmVuotAiCombatStep(A);\n  ($1() && Ah(A),'), true);
   assert.equal(patched.includes('!window.__VLM_BLOCK_DATAU__ &&'), true);
   assert.equal(patched.includes('var __vlmDoingSatThu = () => !!l.sat &&'), true);
   assert.equal(patched.includes('startAssassin: function ()'), true);
@@ -1381,4 +1381,59 @@ test('AutoPilot telemetry executes cleanly in VM with no ReferenceError and extr
   );
   assert.ok(t2, 'telemetry fallback must not throw ReferenceError');
   assert.equal(t2.mainSkill, 'Nhân Kiếm Hợp Nhất');
+});
+
+test('v1.0.35 Vuot Ai store defaults, history cap, patcher hooks, preflight & UI tab', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vlm-va-test-'));
+  try {
+    const store = new ConfigStore(dir);
+    store.load();
+    const defVa = store.getSettings().vuotAi;
+    assert.equal(defVa.autoAntiReflect, true, 'autoAntiReflect must default ON');
+    assert.equal(defVa.potHpPct, 95);
+    assert.equal(defVa.paidRequireClear29, true);
+
+    store.updateSettings({ vuotAi: { enabled: true, scheduleTime: 'bad', potHpPct: 120, memberAccountIds: ['a', 'b', 'a'] } });
+    const updVa = store.getSettings().vuotAi;
+    assert.equal(updVa.enabled, true);
+    assert.equal(updVa.scheduleTime, '21:00');
+    assert.equal(updVa.potHpPct, 99);
+    assert.deepEqual(updVa.memberAccountIds, ['a', 'b']);
+
+    for (let i = 0; i < 35; i++) {
+      store.addVuotAiHistory({ stageReached: i % 30, note: 'run ' + i });
+    }
+    assert.equal(store.listVuotAiHistory().length, 30);
+
+    const acc1 = store.upsertAccount({ username: 'va1', password: 'pw', charName: 'Hero1', role: 'MAIN' });
+    store.updateSettings({ vuotAi: { leaderAccountId: acc1.id, memberAccountIds: [acc1.id], paidBlockedTodayDate: '2026-12-25' } });
+    const coord = new Coordinator(store);
+    const bossTimeMs = Date.parse('2026-12-25T05:00:00Z'); // 12:00 VN
+    const pfBoss = coord.checkVuotAiPreflight({ pay: false, nowMs: bossTimeMs });
+    assert.equal(pfBoss.ok, false);
+    assert.ok(pfBoss.issues.some((x) => x.includes('Boss Hoàng Kim')));
+    const clearTimeMs = Date.parse('2026-12-25T08:00:00Z'); // 15:00 VN
+    const pfPaid = coord.checkVuotAiPreflight({ pay: true, nowMs: clearTimeMs });
+    assert.equal(pfPaid.ok, false);
+    assert.ok(pfPaid.issues.some((x) => x.includes('Ải 29')));
+
+    const mockGameSrc = 'var rD = function () {};\n  l.atkT = Math.max(0, (l.atkT || 0) - A);\n  ($1() && Ah(A),\n';
+    const patched = patchGameScriptSource(mockGameSrc);
+    assert.ok(patched.includes('function __vlmVuotAiCombatStep'));
+    assert.ok(patched.includes('window.__VLM_VUOT_AI__'));
+    assert.ok(patched.includes('__vlmVuotAiCombatStep(A)'));
+    assert.ok(patched.includes('o.auraOff[69] = true'));
+
+    const uiSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'ui', 'app.js'), 'utf8');
+    assert.ok(uiSrc.includes("['vuotai', '⛩️ Vượt Ải']"));
+    assert.ok(uiSrc.includes('function renderVuotAiTab(body)'));
+    assert.ok(uiSrc.includes('VA ${tel.vuotAiStage}/29'));
+    assert.ok(!uiSrc.includes('loadState('), 'must not reference undefined loadState()');
+
+    const apSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'inject', 'autopilot-template.js'), 'utf8');
+    assert.ok(apSrc.includes('live.inVuotAi'));
+    assert.ok(apSrc.includes('vuotAiChests'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

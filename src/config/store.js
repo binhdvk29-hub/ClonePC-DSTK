@@ -298,6 +298,49 @@ export function defaultTransferConfig() {
   };
 }
 
+export function defaultVuotAiSettings() {
+  return {
+    enabled: false,
+    scheduleMode: 'TIME',
+    scheduleTime: '21:00',
+    leaderAccountId: '',
+    memberAccountIds: [],
+    paidRunsLimit: 0,
+    paidRequireClear29: true,
+    potHpPct: 95,
+    autoAntiReflect: true,
+    autoClaimXpAndMail: true,
+    autoOpenChests: false,
+    paidBlockedTodayDate: '',
+    lastRunDate: ''
+  };
+}
+
+export function normalizeVuotAiSettings(raw = {}, base = null) {
+  const src = { ...defaultVuotAiSettings(), ...(base || {}), ...(raw && typeof raw === 'object' ? raw : {}) };
+  const rawMode = String(src.scheduleMode || 'TIME').toUpperCase().trim();
+  const rawTime = String(src.scheduleTime || '21:00').trim();
+  const scheduleTime = /^([01]\d|2[0-3]):([0-5]\d)$/.test(rawTime) ? rawTime : '21:00';
+  const members = Array.isArray(src.memberAccountIds)
+    ? [...new Set(src.memberAccountIds.map((x) => String(x || '').trim()).filter(Boolean))].slice(0, 6)
+    : [];
+  return {
+    enabled: Boolean(src.enabled),
+    scheduleMode: rawMode === 'MANUAL' ? 'MANUAL' : 'TIME',
+    scheduleTime,
+    leaderAccountId: String(src.leaderAccountId || '').trim(),
+    memberAccountIds: members,
+    paidRunsLimit: Math.max(0, Math.min(2, Math.floor(Number(src.paidRunsLimit) || 0))),
+    paidRequireClear29: src.paidRequireClear29 !== false,
+    potHpPct: Math.max(50, Math.min(99, Math.floor(Number(src.potHpPct) || 95))),
+    autoAntiReflect: src.autoAntiReflect !== false,
+    autoClaimXpAndMail: src.autoClaimXpAndMail !== false,
+    autoOpenChests: Boolean(src.autoOpenChests),
+    paidBlockedTodayDate: String(src.paidBlockedTodayDate || '').trim(),
+    lastRunDate: String(src.lastRunDate || '').trim()
+  };
+}
+
 export function defaultSettings() {
   return {
     port: 8797,
@@ -341,7 +384,8 @@ export function defaultSettings() {
     humanMode: false,
     autoWarpMaxTunnels: 1,
     githubRepo: 'binhdvk29-hub/ClonePC-DSTK',
-    githubBranch: 'main'
+    githubBranch: 'main',
+    vuotAi: defaultVuotAiSettings()
   };
 }
 
@@ -673,7 +717,8 @@ export class ConfigStore {
       settings: defaultSettings(),
       proxyGroups: [defaultDirectProxyGroup()],
       accounts: [],
-      rareLootHistory: []
+      rareLootHistory: [],
+      vuotAiHistory: []
     };
   }
 
@@ -692,6 +737,7 @@ export class ConfigStore {
     try {
       const parsed = JSON.parse(fs.readFileSync(this.dbPath, 'utf8'));
       const settings = { ...defaultSettings(), ...(parsed.settings || {}) };
+      settings.vuotAi = normalizeVuotAiSettings(parsed.settings?.vuotAi);
       const groups = Array.isArray(parsed.proxyGroups) ? parsed.proxyGroups : [];
       const hasDirect = groups.some((g) => g.id === 'direct');
       const proxyGroups = hasDirect ? groups : [defaultDirectProxyGroup(), ...groups];
@@ -738,7 +784,8 @@ export class ConfigStore {
           maxOnline: Math.max(1, Math.min(MAX_ACCOUNTS_PER_IP, Number(g.maxOnline || MAX_ACCOUNTS_PER_IP)))
         })),
         accounts,
-        rareLootHistory: Array.isArray(parsed.rareLootHistory) ? parsed.rareLootHistory.slice(0, 120) : []
+        rareLootHistory: Array.isArray(parsed.rareLootHistory) ? parsed.rareLootHistory.slice(0, 120) : [],
+        vuotAiHistory: Array.isArray(parsed.vuotAiHistory) ? parsed.vuotAiHistory.slice(0, 30) : []
       };
       if (migrated) this.save();
     } catch {
@@ -807,6 +854,7 @@ export class ConfigStore {
     next.autoWarpMaxTunnels = Math.max(1, Math.min(MAX_WARP_TUNNELS, Math.floor(Number(next.autoWarpMaxTunnels) || 1)));
     next.githubRepo = String(next.githubRepo || 'binhdvk29-hub/ClonePC-DSTK').trim() || 'binhdvk29-hub/ClonePC-DSTK';
     next.githubBranch = String(next.githubBranch || 'main').trim() || 'main';
+    next.vuotAi = normalizeVuotAiSettings(patch.vuotAi !== undefined ? patch.vuotAi : next.vuotAi, cur.vuotAi);
     this.data.settings = next;
     this.save();
     return next;
@@ -1665,6 +1713,32 @@ export class ConfigStore {
     this.data.rareLootHistory = [];
     if (n > 0) this.save();
     return n;
+  }
+
+  addVuotAiHistory(entry = {}) {
+    if (!Array.isArray(this.data.vuotAiHistory)) this.data.vuotAiHistory = [];
+    const rec = {
+      at: Number(entry.at) || Date.now(),
+      vnDate: String(entry.vnDate || this._currentVnDate()),
+      pay: Boolean(entry.pay),
+      stageReached: Math.max(0, Math.min(29, Math.floor(Number(entry.stageReached) || 0))),
+      cleared29: Boolean(entry.cleared29 || Number(entry.stageReached) >= 29),
+      code: String(entry.code || '').trim(),
+      members: Array.isArray(entry.members) ? entry.members.map((m) => String(m || '')).filter(Boolean).slice(0, 6) : [],
+      status: String(entry.status || 'done').trim(),
+      note: String(entry.note || '').trim().slice(0, 240)
+    };
+    this.data.vuotAiHistory.unshift(rec);
+    if (this.data.vuotAiHistory.length > 30) {
+      this.data.vuotAiHistory.length = 30;
+    }
+    this.save();
+    return rec;
+  }
+
+  listVuotAiHistory() {
+    if (!Array.isArray(this.data.vuotAiHistory)) return [];
+    return this.data.vuotAiHistory.slice(0, 30);
   }
 
   resetDailyProgress(accId = null) {

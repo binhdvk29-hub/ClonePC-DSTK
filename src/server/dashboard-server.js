@@ -366,6 +366,33 @@ export function createDashboardServer({ store, coordinator, shutdownToken = '', 
         const results = await coordinator.claimAllOnMains();
         return sendJson(res, 200, { ok: true, results });
       }
+      if (m === 'POST' && p === '/api/vuotai/refresh') {
+        const vuotAi = await coordinator.refreshVuotAiState();
+        broadcast('state', coordinator.getDashboardSnapshot());
+        return sendJson(res, 200, { ok: true, vuotAi });
+      }
+      if (m === 'POST' && p === '/api/vuotai/start') {
+        const body = await readBody(req);
+        const r = await coordinator.startVuotAiRun({ pay: Boolean(body.pay), force: Boolean(body.force) });
+        broadcast('state', coordinator.getDashboardSnapshot());
+        return sendJson(res, r.ok ? 200 : 400, r);
+      }
+      if (m === 'POST' && p === '/api/vuotai/leave') {
+        const r = await coordinator.leaveVuotAiRun();
+        broadcast('state', coordinator.getDashboardSnapshot());
+        return sendJson(res, 200, r);
+      }
+      if (m === 'POST' && p === '/api/vuotai/claim') {
+        const r = await coordinator.claimVuotAiXp();
+        broadcast('state', coordinator.getDashboardSnapshot());
+        return sendJson(res, 200, r);
+      }
+      if (m === 'POST' && p === '/api/vuotai/open-chests') {
+        const body = await readBody(req);
+        const r = await coordinator.openVuotAiChests(Number(body.count) || 1);
+        broadcast('state', coordinator.getDashboardSnapshot());
+        return sendJson(res, 200, r);
+      }
 
       const accActionMatch = p.match(/^\/api\/accounts\/([^/]+)\/(start|stop|reload|visible|transfer|push-auto|scan-name)$/);
       if (m === 'POST' && accActionMatch) {

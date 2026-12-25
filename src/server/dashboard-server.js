@@ -366,6 +366,11 @@ export function createDashboardServer({ store, coordinator, shutdownToken = '', 
         const results = await coordinator.claimAllOnMains();
         return sendJson(res, 200, { ok: true, results });
       }
+      if (m === 'POST' && p === '/api/horse-share/run') {
+        const r = await coordinator._maybeRunHorseShare({ manual: true });
+        broadcast('state', coordinator.getDashboardSnapshot());
+        return sendJson(res, 200, r);
+      }
       if (m === 'POST' && p === '/api/vuotai/refresh') {
         const vuotAi = await coordinator.refreshVuotAiState();
         broadcast('state', coordinator.getDashboardSnapshot());

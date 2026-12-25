@@ -365,6 +365,9 @@ export function defaultSettings() {
     softReloadMinutes: 120,
     stallWatchdogMinutes: 10,
     goldRebalanceEnabled: false,
+    horseShareEnabled: false,
+    horseAutoOpenChests: false,
+    horseAutoSellExcess: false,
     goldMinKeepVan: 12000,
     goldTargetTopupVan: 18000,
     goldDonorReserveVan: 25000,
@@ -817,6 +820,9 @@ export class ConfigStore {
     next.softReloadMinutes = Math.max(30, Math.min(1440, Number(next.softReloadMinutes) || 120));
     next.stallWatchdogMinutes = Math.max(3, Math.min(60, Math.floor(Number(next.stallWatchdogMinutes) || 10)));
     next.goldRebalanceEnabled = Boolean(next.goldRebalanceEnabled);
+    next.horseShareEnabled = Boolean(next.horseShareEnabled);
+    next.horseAutoOpenChests = Boolean(next.horseAutoOpenChests);
+    next.horseAutoSellExcess = Boolean(next.horseAutoSellExcess);
     next.goldMinKeepVan = Math.max(1000, Math.min(500000, Math.floor(Number(next.goldMinKeepVan) || 12000)));
     next.goldTargetTopupVan = Math.max(next.goldMinKeepVan + 1000, Math.min(1000000, Math.floor(Number(next.goldTargetTopupVan) || 18000)));
     next.goldDonorReserveVan = Math.max(5000, Math.min(2000000, Math.floor(Number(next.goldDonorReserveVan) || 25000)));

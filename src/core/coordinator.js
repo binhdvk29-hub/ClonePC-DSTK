@@ -60,6 +60,83 @@ function probeTcpReachable(host, port, timeoutMs = 3500) {
   });
 }
 
+export function pickHorseShareTransfers(snapshots, { manual = false, now = Date.now(), sentAtMap = new Map(), cooldownMs = 10 * 60_000, maxTransfers = manual ? 6 : 1 } = {}) {
+  const list = Array.isArray(snapshots) ? snapshots : [];
+  if (list.length < 2) return [];
+  const state = list.map((s) => ({
+    ...s,
+    ownedSet: new Set(Array.isArray(s.owned) ? s.owned : []),
+    sparesLeft: Array.isArray(s.spares) ? [...s.spares].sort((a, b) => (Number(b.tier) || 0) - (Number(a.tier) || 0)) : [],
+    stableCount: Number(s.stableCount) || 0,
+    stableCap: Number(s.stableCap) || 60
+  }));
+  const recipients = [...state]
+    .filter((s) => s.charName && s.stableCount < s.stableCap)
+    .sort((a, b) => {
+      const aMain = a.role === 'MAIN' ? 1 : 0;
+      const bMain = b.role === 'MAIN' ? 1 : 0;
+      if (aMain !== bMain) return bMain - aMain;
+      return a.ownedSet.size - b.ownedSet.size;
+    });
+  const transfers = [];
+  const usedUids = new Set();
+  for (const rec of recipients) {
+    if (transfers.length >= maxTransfers) break;
+    let best = null;
+    for (const donor of state) {
+      if (donor.accountId === rec.accountId) continue;
+      if (donor.transferInProgress) continue;
+      if (!manual && now - (sentAtMap.get(donor.accountId) || 0) < cooldownMs) continue;
+      const candidate = donor.sparesLeft.find((h) => h && h.uid && !usedUids.has(h.uid) && h.species && !rec.ownedSet.has(h.species));
+      if (!candidate) continue;
+      if (!best || (Number(candidate.tier) || 0) > (Number(best.horse.tier) || 0)) {
+        best = { donor, horse: candidate };
+      }
+    }
+    if (!best) continue;
+    usedUids.add(best.horse.uid);
+    best.donor.sparesLeft = best.donor.sparesLeft.filter((h) => h.uid !== best.horse.uid);
+    rec.ownedSet.add(best.horse.species);
+    rec.stableCount += 1;
+    transfers.push({
+      donorId: best.donor.accountId,
+      donorName: best.donor.username || best.donor.charName || best.donor.accountId,
+      recipientId: rec.accountId,
+      recipientName: rec.username || rec.charName || rec.accountId,
+      toName: rec.charName,
+      horse: best.horse
+    });
+    if (!manual) sentAtMap.set(best.donor.accountId, now);
+  }
+  return transfers;
+}
+
+export function pickExcessHorsesToSell(snapshots, { allEnabledCount = 0, sentUids = new Set() } = {}) {
+  if (!Array.isArray(snapshots) || snapshots.length === 0 || snapshots.length < allEnabledCount) return [];
+  const ownedSets = snapshots.map((s) => ({
+    accountId: s.accountId,
+    owned: new Set(Array.isArray(s.owned) ? s.owned : []),
+    full: (Number(s.stableCount) || 0) >= (Number(s.stableCap) || 60)
+  }));
+  const sellPlan = [];
+  for (const s of snapshots) {
+    const uids = [];
+    const names = [];
+    for (const h of (Array.isArray(s.spares) ? s.spares : [])) {
+      if (!h || !h.uid || !h.species || sentUids.has(h.uid)) continue;
+      const everyoneHasOrFull = ownedSets.every((o) => o.full || o.owned.has(h.species));
+      if (everyoneHasOrFull) {
+        uids.push(h.uid);
+        names.push(h.name || h.species);
+      }
+    }
+    if (uids.length > 0) {
+      sellPlan.push({ accountId: s.accountId, username: s.username || s.charName || s.accountId, uids, names });
+    }
+  }
+  return sellPlan;
+}
+
 export class Coordinator extends EventEmitter {
   constructor(store) {
     super();
@@ -86,6 +163,9 @@ export class Coordinator extends EventEmitter {
     this._goldRebalanceRecvAt = new Map();
     this._goldRebalanceSentAt = new Map();
     this._goldRebalanceBusy = false;
+    this._lastHorseShareAt = 0;
+    this._horseShareSentAt = new Map();
+    this._horseShareBusy = false;
 
     // Runtime state per accountId
     this.workers = new Map();
@@ -176,6 +256,7 @@ export class Coordinator extends EventEmitter {
         lastTelemetryAt: 0,
         lastTransferAt: null,
         nextTransferAt: 0,
+        horseSummary: null,
         captainRelayHoldUntil: 0,
         lastMailClaimedAt: 0,
         keepAllDoneLoggedDate: '',
@@ -2326,6 +2407,7 @@ export class Coordinator extends EventEmitter {
         }
         await this._runSchedulerStep().catch(() => {});
         this._maybeRunGoldRebalance().catch(() => {});
+        this._maybeRunHorseShare({ manual: false }).catch(() => {});
       }
 
       if (runningIds.length > 0) {
@@ -3250,7 +3332,8 @@ export class Coordinator extends EventEmitter {
           heapMb: rt.heapMb,
           startedAt: rt.startedAt,
           lastSeenAt: rt.lastSeenAt,
-          lastTransferAt: rt.lastTransferAt
+          lastTransferAt: rt.lastTransferAt,
+          horseSummary: rt.horseSummary || null
         }
       };
     });
@@ -3560,6 +3643,184 @@ export class Coordinator extends EventEmitter {
     } finally {
       donor.rt.transferInProgress = false;
       this._goldRebalanceBusy = false;
+    }
+  }
+
+  async _maybeRunHorseShare({ manual = false } = {}) {
+    if (this._horseShareBusy) return { ok: false, sent: 0, opened: 0, sold: 0, reason: 'busy' };
+    const settings = this.store.getSettings();
+    if (!manual && !settings.horseShareEnabled) return { ok: true, sent: 0, opened: 0, sold: 0, reason: 'disabled' };
+    const now = Date.now();
+    if (!manual && now < (this._lastHorseShareAt || 0)) return { ok: true, sent: 0, opened: 0, sold: 0, reason: 'cooldown' };
+    if (!manual) {
+      const nextGapMs = (15 + Math.floor(Math.random() * 11)) * 60_000;
+      this._lastHorseShareAt = now + nextGapMs;
+    }
+
+    const enabledAccounts = this.store.listAccounts().filter((a) => a.enabled);
+    const running = enabledAccounts
+      .map((acc) => ({ acc, rt: this.workers.get(acc.id) }))
+      .filter(({ acc, rt }) => rt && rt.status === 'RUNNING' && rt.page && (rt.charName || acc.charName));
+    if (running.length < 1) return { ok: true, sent: 0, opened: 0, sold: 0, reason: 'none_running' };
+    if (running.length < 2 && !settings.horseAutoOpenChests) return { ok: true, sent: 0, opened: 0, sold: 0, reason: 'need_2_running' };
+
+    this._horseShareBusy = true;
+    try {
+      let opened = 0;
+      const snapshots = [];
+      for (const { acc, rt } of running) {
+        try {
+          if (settings.horseAutoOpenChests) {
+            const openRes = await rt.page.evaluate(
+              `(async function(){
+                if (!window.__VLM_EXTRAS__ || typeof window.__VLM_EXTRAS__.openHorseChests !== 'function') return { ok: false, opened: 0 };
+                return await window.__VLM_EXTRAS__.openHorseChests();
+              })()`,
+              true,
+              25000
+            );
+            const got = Number(openRes?.opened) || 0;
+            if (got > 0) {
+              opened += got;
+              this._log(acc.id, `🎁 [Chia Ngựa] ${acc.username}: mở ${got} Rương Ngựa`, 'success');
+            }
+          }
+          const snap = await rt.page.evaluate(
+            `(async function(){
+              if (!window.__VLM_EXTRAS__ || typeof window.__VLM_EXTRAS__.getHorseSnapshot !== 'function') return { ok: false };
+              try { if (typeof window.__VLM_EXTRAS__.stashNewHorses === 'function') await window.__VLM_EXTRAS__.stashNewHorses(); } catch (_) {}
+              return window.__VLM_EXTRAS__.getHorseSnapshot();
+            })()`,
+            true,
+            18000
+          );
+          if (!snap || !snap.ok) continue;
+          rt.horseSummary = {
+            owned: Array.isArray(snap.owned) ? snap.owned.length : 0,
+            total: Number(snap.total) || 0,
+            hpPct: Number(snap.hpPct) || 0,
+            xpPct: Number(snap.xpPct) || 0,
+            spareCount: Array.isArray(snap.spares) ? snap.spares.length : 0,
+            chests: Number(snap.horseChests) || 0
+          };
+          snapshots.push({
+            accountId: acc.id,
+            username: acc.username,
+            role: acc.role,
+            charName: String(rt.charName || acc.charName || '').trim(),
+            transferInProgress: Boolean(rt.transferInProgress),
+            owned: snap.owned,
+            stableCount: snap.stableCount,
+            stableCap: snap.stableCap,
+            spares: snap.spares
+          });
+        } catch {}
+      }
+      const plan = pickHorseShareTransfers(snapshots, {
+        manual,
+        now,
+        sentAtMap: new Map(this._horseShareSentAt),
+        maxTransfers: manual ? 6 : 1
+      });
+
+      const notes = ['gui con ngua', 'bo sung ma truong', 'tang con ngua ne'];
+      let sent = 0;
+      const sentUids = new Set();
+      const recipientIdsToClaim = new Set();
+      for (const item of plan) {
+        const donorRt = this.workers.get(item.donorId);
+        if (!donorRt || !donorRt.page || donorRt.status !== 'RUNNING') continue;
+        const note = notes[Math.floor(Math.random() * notes.length)];
+        donorRt.transferInProgress = true;
+        try {
+          const payloadJson = JSON.stringify({
+            toName: item.toName,
+            itemUids: [item.horse.uid],
+            gold: 0,
+            knb: 0,
+            note
+          });
+          const res = await donorRt.page.evaluate(
+            `(async function(){
+              if (!window.__VLM_EXTRAS__ || typeof window.__VLM_EXTRAS__.sendMail !== 'function') return { ok: false, error: 'no_bridge' };
+              return await window.__VLM_EXTRAS__.sendMail(${payloadJson});
+            })()`,
+            true,
+            20000
+          );
+          if (res && res.ok) {
+            sent += 1;
+            sentUids.add(item.horse.uid);
+            this._horseShareSentAt.set(item.donorId, now);
+            recipientIdsToClaim.add(item.recipientId);
+            this._log(
+              item.donorId,
+              `🐎 [Chia Ngựa] ${item.donorName} → ${item.recipientName} (${item.toName}): ${item.horse.name}`,
+              'success'
+            );
+          } else {
+            this._log(
+              item.donorId,
+              `⚠️ [Chia Ngựa] ${item.donorName} → ${item.recipientName} thất bại (${item.horse.name}): ${res?.error || res?.reason || 'unknown'}`,
+              'warn'
+            );
+          }
+        } catch (err) {
+          this._log(item.donorId, `⚠️ [Chia Ngựa] Lỗi: ${err.message}`, 'warn');
+        } finally {
+          donorRt.transferInProgress = false;
+        }
+      }
+
+      if (recipientIdsToClaim.size > 0) {
+        setTimeout(() => {
+          for (const recId of recipientIdsToClaim) {
+            const recAcc = this.store.getAccount(recId);
+            const recRt = this.workers.get(recId);
+            if (!recRt || !recRt.page || recRt.status !== 'RUNNING') continue;
+            if (!manual && recAcc?.autoConfig?.autoClaimMail === false) continue;
+            recRt.page.evaluate(buildMainClaimMailScript({ humanize: true, maxPerCall: 10 }), true, 30000)
+              .then(() => recRt.page.evaluate('(async function(){if(window.__VLM_EXTRAS__&&window.__VLM_EXTRAS__.stashNewHorses)await window.__VLM_EXTRAS__.stashNewHorses();})()', true, 12000))
+              .catch(() => {});
+          }
+        }, 4000);
+      }
+
+      let sold = 0;
+      if (settings.horseAutoSellExcess) {
+        const sellPlan = pickExcessHorsesToSell(snapshots, {
+          allEnabledCount: enabledAccounts.length,
+          sentUids
+        });
+        for (const entry of sellPlan) {
+          const rt = this.workers.get(entry.accountId);
+          if (!rt || !rt.page || rt.status !== 'RUNNING') continue;
+          try {
+            const sellRes = await rt.page.evaluate(
+              `(async function(){
+                if (!window.__VLM_EXTRAS__ || typeof window.__VLM_EXTRAS__.sellSpareHorses !== 'function') return { ok: false, sold: 0 };
+                return await window.__VLM_EXTRAS__.sellSpareHorses(${JSON.stringify(entry.uids)});
+              })()`,
+              true,
+              25000
+            );
+            const cnt = Number(sellRes?.sold) || 0;
+            if (cnt > 0) {
+              sold += cnt;
+              const names = Array.isArray(sellRes.soldNames) && sellRes.soldNames.length ? sellRes.soldNames.join(', ') : entry.names.join(', ');
+              this._log(entry.accountId, `🪙 [Chia Ngựa] ${entry.username}: bán ${cnt} ngựa dư (toàn dàn đã đủ): ${names}`, 'success');
+            }
+          } catch {}
+        }
+      }
+
+      if (manual && opened === 0 && sent === 0 && sold === 0) {
+        this._log(null, '🐎 [Chia Ngựa] Không có rương ngựa/ngựa dư phù hợp để xử lý.');
+      }
+      this._emitState();
+      return { ok: true, sent, opened, sold };
+    } finally {
+      this._horseShareBusy = false;
     }
   }
 

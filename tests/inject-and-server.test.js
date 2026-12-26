@@ -1610,6 +1610,65 @@ test('v1.0.35 Vuot Ai store defaults, history cap, patcher hooks, preflight & UI
     assert.equal(nd1x.o.auraOff[69], true, 'must keep Vo Hinh Doc [69] OFF');
     assert.equal(nd1x.o.main, 65, 'must pick 1x Huyet Dao Doc Sat (65) instead of falling back to basic');
 
+    // Case 6 (v1.0.47): Persist original skill/aura to localStorage, survive reload, call D0/Zn/$, and auto-unlock stuck "basic"
+    const lsMap = new Map();
+    const uiCalls = { D0: 0, Zn: 0, save: 0 };
+    const persistSandbox = {
+      o: { characterId: 'c1', fac: 8, potHp: 50, potOff: false, potBuy: true, autoBuff: true, rot: true, main: 365, mainLock: false, sk: { 69: 20 }, auraOff: { 69: false } },
+      l: {
+        life: 900, maxLife: 1000, atkT: 0, potCd: { life: 0 }, enemies: [],
+        P: { life: 1000, leech: 2, basic: { id: 'basic', dps: 100, targets: 1, wpn: true }, actives: [{ id: 365, dps: 9999, targets: 6, around: true }, { id: 153, dps: 1200, targets: 3, nMis: 1, geo: { k: 'line', pierce: true } }] }
+      },
+      T: { 365: { req: 90, form: 6 }, 153: { req: 10, form: 1, childN: 1 } },
+      m0: 0,
+      document: { getElementById: () => null },
+      window: { __VLM_VUOT_AI_CFG__: { autoAntiReflect: true, followLeader: false, potHpPct: 95 }, localGameSlot: 0 },
+      localStorage: {
+        getItem: (k) => (lsMap.has(k) ? lsMap.get(k) : null),
+        setItem: (k, v) => lsMap.set(k, String(v)),
+        removeItem: (k) => lsMap.delete(k)
+      },
+      D0: () => { uiCalls.D0++; },
+      Zn: () => { uiCalls.Zn++; },
+      $: () => { uiCalls.save++; },
+      vuotAi: { room: () => ({ phase: 'active', stage: 27, mode: 'reflect', leader: true, members: [] }), mates: () => [] },
+      worldBossNativeClient: { battle: () => ({ worldBoss: { eventId: 'vuotai-r1', stage: 27, mode: 'reflect' } }) },
+      __vlmClearOwnMoveTarget: () => {}
+    };
+    const pSlice = patched.slice(patched.indexOf('function __vlmVuotAiMeta()'), patched.indexOf('window.__VLM_VUOT_AI__ ='));
+    const pCtx = vm.createContext(persistSandbox);
+    vm.runInContext(pSlice, pCtx);
+    vm.runInContext('__vlmVuotAiCombatStep(0.05);', pCtx);
+    assert.equal(persistSandbox.o.main, 153);
+    assert.equal(persistSandbox.o.mainLock, true);
+    assert.equal(persistSandbox.o.rot, false);
+    assert.equal(persistSandbox.o.auraOff[69], true);
+    assert.equal(lsMap.size, 1, 'must persist backup to localStorage');
+
+    // Simulate reload / exit to town (RAM wiped!)
+    persistSandbox.l.__vlmVaState = null;
+    persistSandbox.vuotAi = { room: () => null, mates: () => [] };
+    persistSandbox.worldBossNativeClient = { battle: () => null };
+    const restored1 = vm.runInContext('__vlmRestoreVuotAiState(true);', pCtx);
+    assert.equal(restored1, true);
+    assert.equal(persistSandbox.o.main, 365);
+    assert.equal(persistSandbox.o.mainLock, false);
+    assert.equal(persistSandbox.o.rot, true);
+    assert.equal(persistSandbox.o.auraOff[69], false);
+    assert.ok(uiCalls.D0 >= 1 && uiCalls.Zn >= 1 && uiCalls.save >= 1, 'must call D0, Zn, and $ on restore');
+    assert.equal(lsMap.size, 0, 'must clear backup after restore');
+
+    // Stuck "basic" auto-unlock fallback outside VA (and leave custom locked skill untouched)
+    persistSandbox.o.main = 'basic';
+    persistSandbox.o.mainLock = true;
+    assert.equal(vm.runInContext('__vlmRestoreVuotAiState(true);', pCtx), true);
+    assert.equal(persistSandbox.o.mainLock, false);
+    persistSandbox.o.main = 368;
+    persistSandbox.o.mainLock = true;
+    assert.equal(vm.runInContext('__vlmRestoreVuotAiState(true);', pCtx), false);
+    assert.equal(persistSandbox.o.mainLock, true);
+    assert.ok(apSrc.includes('restoreIfNeeded()'));
+
     // v1.0.38: high-floor tower logic (towerEnemyHpPct, curFl != best, scaling ceiling, pSig bucket & dynamic sample window)
     assert.ok(patched.includes('towerEnemyHpPct:'));
     assert.ok(apSrc.includes('curFl !== state.towerStuckFloor'));

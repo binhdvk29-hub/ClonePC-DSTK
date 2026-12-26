@@ -2573,6 +2573,23 @@ window.__VLM_EXTRAS__ = {
 };
 
 window.__VLM_REWARDS__ = {
+  retryPending: async function () {
+    try {
+      if (typeof localRewardBusy !== "undefined" && localRewardBusy) return { ok: false, reason: "busy" };
+      if (typeof localRewardPending !== "function") return { ok: false, reason: "no_fn" };
+      const pending = localRewardPending();
+      if (!pending) return { ok: true, none: true };
+      if (typeof localRewardAction !== "function") return { ok: false, reason: "no_action" };
+      const r = await localRewardAction("", {}, true);
+      return { ok: Boolean(r) || !localRewardPending(), cleared: !localRewardPending() };
+    } catch (err) {
+      return {
+        ok: false,
+        cleared: typeof localRewardPending === "function" ? !localRewardPending() : false,
+        error: String(err && err.message ? err.message : err)
+      };
+    }
+  },
   exchangeEventToken: async function (index) {
     try {
       const idx = Number(index);
@@ -2928,7 +2945,7 @@ var __vlmRestoreScrolls = function (saved) {
     '      response = await fetch(url, {\n' +
     '        cache: "no-store",\n' +
     '        credentials: "same-origin",\n' +
-    '        signal: AbortSignal.timeout(isPost ? 15000 : 12000),\n' +
+    '        signal: AbortSignal.timeout(isPost ? 20000 : 15000),\n' +
     '        ...options,\n' +
     '      });\n' +
     '    } catch (error) {\n' +

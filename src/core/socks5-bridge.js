@@ -32,6 +32,7 @@ function createSocksErrorReply(rep = 0x01) {
  */
 function handleClientSocket(clientSock, { remoteHost, remotePort, username, password, onStats = null }) {
   clientSock.setNoDelay(true);
+  clientSock.setKeepAlive(true, 15000);
   let upstreamSock = null;
   let closed = false;
   let upStage = 'greeting';
@@ -44,6 +45,7 @@ function handleClientSocket(clientSock, { remoteHost, remotePort, username, pass
   };
 
   clientSock.on('error', cleanup);
+  clientSock.on('timeout', cleanup);
   clientSock.on('close', cleanup);
 
   let clientStage = 'greeting';
@@ -53,6 +55,7 @@ function handleClientSocket(clientSock, { remoteHost, remotePort, username, pass
   const startUpstream = () => {
     upstreamSock = net.createConnection({ host: remoteHost, port: remotePort });
     upstreamSock.setNoDelay(true);
+    upstreamSock.setKeepAlive(true, 15000);
     // Keep 15s timeout active across TCP connect, SOCKS5 greeting, RFC1929 auth, and CONNECT reply
     upstreamSock.setTimeout(15000);
 
@@ -69,7 +72,10 @@ function handleClientSocket(clientSock, { remoteHost, remotePort, username, pass
     };
 
     upstreamSock.on('error', (err) => failUpstream(err?.message || 'SOCKS5 socket error'));
-    upstreamSock.on('timeout', () => failUpstream('SOCKS5 upstream handshake timeout (15s)'));
+    upstreamSock.on('timeout', () => {
+      if (upStage === 'tunnel') cleanup();
+      else failUpstream('SOCKS5 upstream handshake timeout (15s)');
+    });
     upstreamSock.on('close', cleanup);
 
     upstreamSock.on('connect', () => {
@@ -124,7 +130,8 @@ function handleClientSocket(clientSock, { remoteHost, remotePort, username, pass
         const reply = uBuf.subarray(0, needLen);
         const leftover = uBuf.subarray(needLen);
         upStage = 'tunnel';
-        upstreamSock.setTimeout(0);
+        upstreamSock.setTimeout(120000);
+        clientSock.setTimeout(120000);
         clientSock.removeListener('data', onClientData);
         clientSock.write(reply);
         if (reply[1] !== 0x00) {

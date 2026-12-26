@@ -33,7 +33,7 @@ test('Vuot Ai accepts PAUSED_VISIBLE as online in preflight and exposes join-cod
     const ui = fs.readFileSync(path.resolve('src/ui/app.js'), 'utf8');
     assert.ok(gp.includes('nc(true)') && gp.includes('inTown:'));
     assert.ok(gp.includes('__VLM_VA_HOLD_UNTIL__') && gp.includes('fanAngles'));
-    assert.ok(gp.includes('<= 0.35') && gp.includes('hpRatio < 0.65'));
+    assert.ok(gp.includes('<= 0.35') && gp.includes('SK_1X_IDS') && gp.includes('isSafe1x') && gp.includes('hpRatio < 0.48'));
     assert.ok(gp.includes('st.bestSingleReflect') && !gp.includes('o.main = st.origMain; }'));
     assert.ok(ap.includes('live.vaPreparing') && ap.includes('vlm_tower_daily_v1'));
     assert.ok(srv.includes("'/api/vuotai/join-code'") && srv.includes("'/api/vuotai/prepare'") && srv.includes("'/api/vuotai/begin'") && srv.includes("'/api/vuotai/recall'"));

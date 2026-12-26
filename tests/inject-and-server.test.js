@@ -1505,7 +1505,7 @@ test('v1.0.35 Vuot Ai store defaults, history cap, patcher hooks, preflight & UI
     assert.equal(vd.o.potHp, 95);
     assert.ok(vd.targetRef.set && vd.targetRef.set.x < 500, 'follower must move behind leader relative to monsters');
 
-    // Case 2: Ngu Doc with [69] + poison AoE only -> turns off [69], forces "basic", does NOT freeze at 80% HP, holds atkT < 65% HP
+    // Case 2: Ngu Doc with [69] + poison AoE only -> turns off [69], forces "basic", does NOT freeze at 60-80% HP, holds atkT < 48% HP
     const nd = runVaVm({
       stage: 27, mode: 'reflect',
       room: { phase: 'active', stage: 27, mode: 'reflect', leader: true, members: [{ leader: true, name: 'Cay1' }] },
@@ -1525,10 +1525,16 @@ test('v1.0.35 Vuot Ai store defaults, history cap, patcher hooks, preflight & UI
     assert.equal(nd.o.main, 'basic', 'must fall back to basic when only poison AoE exists');
     assert.ok(nd.l.atkT === 0, 'must NOT freeze at 80% HP while potion is on CD');
 
-    // Low HP (<65%) must hold attack & kite safely
     nd.l.life = 600;
+    nd.l.__vlmVaState.lastPulseAt = 0;
     vm.runInContext('__vlmVuotAiCombatStep(0.05);', nd.ctx);
-    assert.ok(nd.l.atkT >= 0.30, 'must hold attack while potion is on CD below 65% HP');
+    assert.equal(nd.l.__vlmVaState.vaHold, false, 'must NOT trigger vaHold at 60% HP');
+    assert.ok(nd.l.atkT === 0, 'must NOT freeze at 60% HP while potion is on CD');
+
+    // Critical HP (<45%) must hold attack safely
+    nd.l.life = 400;
+    vm.runInContext('__vlmVuotAiCombatStep(0.05);', nd.ctx);
+    assert.ok(nd.l.atkT >= 0.25, 'must hold attack while critically low below 48% HP');
 
     // Case 3: Advance to stage 28 -> restores rot, main, mainLock, and auraOff[69]
     nd.ctx.worldBossNativeClient = { battle: () => ({ worldBoss: { eventId: 'vuotai-r1', stage: 28, mode: 'normal' } }) };
@@ -1557,6 +1563,52 @@ test('v1.0.35 Vuot Ai store defaults, history cap, patcher hooks, preflight & UI
     pre26.ctx.vuotAi = { room: () => ({ phase: 'active', stage: 27, mode: 'reflect', leader: true, members: [] }), mates: () => [] };
     vm.runInContext('__vlmVuotAiCombatStep(0.05);', pre26.ctx);
     assert.ok(pre26.l.petPos.t >= 0.5, 'stage 27 must hold pet cooldown >= 0.5');
+
+    // Case 5 (v1.0.46): Real game.js 1x skills (targets: 2..3, pierce: true, poison dmg) MUST be selected instead of "basic"
+    const vd1x = runVaVm({
+      stage: 27, mode: 'reflect',
+      room: { phase: 'active', stage: 27, mode: 'reflect', leader: true, members: [{ leader: true, name: 'Binhdvk31' }] },
+      v: { x: 400, y: 400 },
+      o: { fac: 8, potHp: 95, rot: true, main: 365, mainLock: false, sk: {}, auraOff: {} },
+      l: {
+        life: 600, maxLife: 1000, atkT: 0, potCd: { life: 0.2 },
+        enemies: [],
+        P: {
+          life: 1000, leech: 2,
+          basic: { id: 'basic', dps: 100, targets: 1, wpn: true },
+          actives: [
+            { id: 365, dps: 9999, targets: 6, around: true, parts: { light: 1 } },
+            { id: 153, dps: 1200, targets: 3, nMis: 1, geo: { k: 'line', pierce: true }, parts: { light: 1 } }
+          ]
+        }
+      },
+      T: { 365: { req: 90, form: 6 }, 153: { req: 10, form: 1, childN: 1 } }
+    });
+    assert.equal(vd1x.o.main, 153, 'must pick real 1x No Loi Chi (153) even with targets:3 & pierce:true');
+    assert.equal(vd1x.l.__vlmVaState.pickedReflect.isSafe1x, true);
+    assert.equal(vd1x.l.atkT, 0, 'must NOT freeze at 60% HP on safe 1x skill');
+
+    const nd1x = runVaVm({
+      stage: 27, mode: 'reflect',
+      room: { phase: 'active', stage: 27, mode: 'reflect', leader: true, members: [{ leader: true, name: 'Cay1' }] },
+      v: { x: 400, y: 400 },
+      o: { fac: 3, potHp: 95, rot: true, main: 353, mainLock: false, sk: { 69: 20 }, auraOff: { 69: false } },
+      l: {
+        life: 850, maxLife: 1000, atkT: 0, potCd: { life: 0 },
+        enemies: [],
+        P: {
+          life: 1000, leech: 5,
+          basic: { id: 'basic', dps: 120, targets: 1, wpn: true },
+          actives: [
+            { id: 353, dps: 5000, targets: 5, parts: { poison: 1 } },
+            { id: 65, dps: 900, targets: 2, nMis: 1, wpn: true, parts: { poison: 500 } }
+          ]
+        }
+      },
+      T: { 353: { req: 90, form: 6 }, 65: { req: 10, form: 1, childN: 1, wpn: true } }
+    });
+    assert.equal(nd1x.o.auraOff[69], true, 'must keep Vo Hinh Doc [69] OFF');
+    assert.equal(nd1x.o.main, 65, 'must pick 1x Huyet Dao Doc Sat (65) instead of falling back to basic');
 
     // v1.0.38: high-floor tower logic (towerEnemyHpPct, curFl != best, scaling ceiling, pSig bucket & dynamic sample window)
     assert.ok(patched.includes('towerEnemyHpPct:'));

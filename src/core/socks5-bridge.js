@@ -130,8 +130,7 @@ function handleClientSocket(clientSock, { remoteHost, remotePort, username, pass
         const reply = uBuf.subarray(0, needLen);
         const leftover = uBuf.subarray(needLen);
         upStage = 'tunnel';
-        upstreamSock.setTimeout(120000);
-        clientSock.setTimeout(120000);
+        upstreamSock.setTimeout(300000);
         clientSock.removeListener('data', onClientData);
         clientSock.write(reply);
         if (reply[1] !== 0x00) {

@@ -7,6 +7,50 @@ import { createSecretBox, isEncryptedSecret } from './secret-box.js';
 export const DEFAULT_GAME_URL = 'https://volamidle.vn/';
 export const MAX_ACCOUNTS_PER_IP = 2;
 
+export const SHARED_GOLD_SET_OPTIONS = [
+  { id: 'kim_phong', label: 'Kim Phong', grps: [36] },
+  { id: 'dinh_quoc', label: 'Định Quốc', grps: [32, 33] },
+  { id: 'thien_hoang', label: 'Thiên Hoàng', grps: [35] },
+  { id: 'nhu_tinh', label: 'Nhu Tình', grps: [38] },
+  { id: 'hiep_cot', label: 'Hiệp Cốt', grps: [37] },
+  { id: 'an_bang', label: 'An Bang', grps: [34] },
+  { id: 'dong_sat', label: 'Động Sát', grps: [30] },
+  { id: 'hong_anh', label: 'Hồng Ảnh', grps: [40] }
+];
+
+export const EXCHANGE_GOLD_SET_OPTIONS = [
+  { id: 'kim_phong', key: 'kimphong', label: 'Kim Phong (20K)', grp: 36, kim: 20, defaultOn: true },
+  { id: 'thien_hoang', key: 'thienhoang', label: 'Thiên Hoàng (30K)', grp: 35, kim: 30, defaultOn: true },
+  { id: 'dinh_quoc', key: 'dinhquoc', label: 'Định Quốc (30K)', grp: 33, kim: 30, defaultOn: true },
+  { id: 'dong_sat', key: 'dongsat', label: 'Động Sát (35K)', grp: 30, kim: 35, defaultOn: false },
+  { id: 'an_bang', key: 'anbang', label: 'An Bang (50K)', grp: 34, kim: 50, defaultOn: false }
+];
+
+export const DEFAULT_EXCHANGE_GOLD_SETS = ['kim_phong', 'thien_hoang', 'dinh_quoc'];
+
+const VALID_SELL_GOLD_SET_IDS = new Set(SHARED_GOLD_SET_OPTIONS.map((x) => x.id));
+const VALID_EXCHANGE_GOLD_SET_IDS = new Set(EXCHANGE_GOLD_SET_OPTIONS.map((x) => x.id));
+
+export function normalizeSellSharedGoldSets(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const v of raw) {
+    const id = String(v || '').trim();
+    if (VALID_SELL_GOLD_SET_IDS.has(id) && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
+
+export function normalizeExchangeGoldSets(raw, fallbackToDefault = false) {
+  if (!Array.isArray(raw)) return fallbackToDefault ? DEFAULT_EXCHANGE_GOLD_SETS.slice() : [];
+  const out = [];
+  for (const v of raw) {
+    const id = String(v || '').trim();
+    if (VALID_EXCHANGE_GOLD_SET_IDS.has(id) && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
+
 export const EVENT_EXCHANGE_ITEMS = [
   { key: 'qht', index: 0, cost: 10, label: 'Quế Hoa Tửu', desc: '10 Chuông Vàng' },
   { key: 'ldt', index: 1, cost: 35, label: 'Lệnh Bài Dã Tẩu', desc: '35 Chuông Vàng' },
@@ -163,6 +207,9 @@ export function defaultAutoConfig(role = 'CLONE') {
     buyQtyQht: 1,
     afterDailyMode: 'farm',
     autoSellTown: false,
+    sellSharedGoldSets: [],
+    autoExchangeGoldSets: true,
+    exchangeGoldSets: DEFAULT_EXCHANGE_GOLD_SETS.slice(),
     ensureAutoCombat: true,
     autoRide: false,
     evChristmasCheckIn: true,
@@ -261,6 +308,9 @@ export function compactFarmPreset() {
     buyQtyQht: 1,
     afterDailyMode: 'farm',
     autoSellTown: false,
+    sellSharedGoldSets: [],
+    autoExchangeGoldSets: true,
+    exchangeGoldSets: DEFAULT_EXCHANGE_GOLD_SETS.slice(),
     ensureAutoCombat: true,
     autoRide: false,
     evChristmasCheckIn: true,
@@ -519,6 +569,14 @@ export function normalizeAccount(raw = {}, existing = null) {
   mergedAuto.autoApplyGamePrefs = mergedAuto.autoApplyGamePrefs !== false;
   mergedAuto.autoSellJunk = false;
   mergedAuto.autoSellTown = false;
+  mergedAuto.sellSharedGoldSets = normalizeSellSharedGoldSets(mergedAuto.sellSharedGoldSets);
+  mergedAuto.autoExchangeGoldSets = mergedAuto.autoExchangeGoldSets !== false;
+  mergedAuto.exchangeGoldSets = normalizeExchangeGoldSets(
+    raw.autoConfig && Object.prototype.hasOwnProperty.call(raw.autoConfig, 'exchangeGoldSets')
+      ? mergedAuto.exchangeGoldSets
+      : undefined,
+    true
+  );
   mergedAuto.useQtyLdt = Math.max(0, Math.min(100, Math.floor(Number(mergedAuto.useQtyLdt) || 0)));
   mergedAuto.buyQtyLdt = Math.max(0, Math.min(100, Math.floor(Number(mergedAuto.buyQtyLdt ?? 1) || 0)));
   mergedAuto.autoFinishStuckDt = Boolean(mergedAuto.autoFinishStuckDt);
@@ -1258,6 +1316,21 @@ export class ConfigStore {
         merged.treoMayToiManHinh = merged.treoMayToiManHinh !== false;
         merged.autoApplyGamePrefs = merged.autoApplyGamePrefs !== false;
         merged.autoSellJunk = merged.autoSellJunk !== false;
+        if (autoConfig.sellSharedGoldSets !== undefined) {
+          merged.sellSharedGoldSets = normalizeSellSharedGoldSets(autoConfig.sellSharedGoldSets);
+        } else {
+          merged.sellSharedGoldSets = normalizeSellSharedGoldSets(merged.sellSharedGoldSets);
+        }
+        if (autoConfig.autoExchangeGoldSets !== undefined) {
+          merged.autoExchangeGoldSets = Boolean(autoConfig.autoExchangeGoldSets);
+        } else {
+          merged.autoExchangeGoldSets = merged.autoExchangeGoldSets !== false;
+        }
+        if (autoConfig.exchangeGoldSets !== undefined) {
+          merged.exchangeGoldSets = normalizeExchangeGoldSets(autoConfig.exchangeGoldSets, false);
+        } else {
+          merged.exchangeGoldSets = normalizeExchangeGoldSets(merged.exchangeGoldSets, true);
+        }
         merged.preferredServer = String(merged.preferredServer || '').trim();
         acc.autoConfig = merged;
         if (acc.dailyProgress?.farmDoneDate && this._didEnableNewDailyActivity(prevAc, merged)) {

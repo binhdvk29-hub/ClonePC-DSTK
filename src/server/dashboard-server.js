@@ -376,6 +376,12 @@ export function createDashboardServer({ store, coordinator, shutdownToken = '', 
         broadcast('state', coordinator.getDashboardSnapshot());
         return sendJson(res, 200, r);
       }
+      const exGoldMatch = m === 'POST' ? p.match(/^\/api\/accounts\/([^/]+)\/exchange-gold-sets$/) : null;
+      if (exGoldMatch) {
+        const r = await coordinator.exchangeGoldSetsForAccount(decodeURIComponent(exGoldMatch[1]));
+        broadcast('state', coordinator.getDashboardSnapshot());
+        return sendJson(res, r.ok ? 200 : 400, r);
+      }
       if (m === 'POST' && p === '/api/hkmp-shards/send') {
         const r = await coordinator.runHkmpShardTransfer();
         broadcast('state', coordinator.getDashboardSnapshot());

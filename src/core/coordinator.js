@@ -4163,6 +4163,31 @@ export class Coordinator extends EventEmitter {
     return snaps;
   }
 
+  async exchangeGoldSetsForAccount(accountId) {
+    const acc = this.store.getAccount(accountId);
+    if (!acc) return { ok: false, error: 'Không tìm thấy tài khoản.' };
+    const rt = this.workers.get(accountId);
+    if (!rt || !rt.page || rt.status !== 'RUNNING') {
+      return { ok: false, error: 'Tài khoản chưa online.' };
+    }
+    const setIds = Array.isArray(acc.autoConfig?.exchangeGoldSets)
+      ? acc.autoConfig.exchangeGoldSets
+      : ['kim_phong', 'thien_hoang', 'dinh_quoc'];
+    try {
+      const res = await rt.page.evaluate(
+        `(async () => { const a = window.__VLM_GAME_ACTIONS__; if (!a || typeof a.exchangeGoldSets !== 'function') return { ok: false, error: 'Chưa sẵn sàng API Thu Hồi Sứ' }; return await a.exchangeGoldSets(${JSON.stringify(setIds)}); })()`,
+        true,
+        25000
+      );
+      if (res && res.exchanged > 0) {
+        this._log(accountId, `👑 [Thu Hồi Sứ] ${acc.charName || acc.username}: đổi ${res.exchanged} bộ (${(res.sets || []).join(', ')}) → +${res.kim} KNB qua Thư (${res.used}/${res.daily})`, 'success');
+      }
+      return res || { ok: false, error: 'Không có phản hồi' };
+    } catch (e) {
+      return { ok: false, error: e.message || String(e) };
+    }
+  }
+
   async scanHkmpShards() {
     const snaps = await this._collectHkmpShardSnapshots();
     this._hkmpShardReport = aggregateHkmpShards(snaps);

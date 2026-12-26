@@ -124,6 +124,7 @@ async function handleStaticJsFetchPaused(sendFn, ev) {
 
 const TRANSPARENT_PNG_B64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==';
+const TRANSPARENT_SVG_B64 = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>', 'utf8').toString('base64');
 const EMPTY_MP3_HEADERS = [
   { name: 'Content-Type', value: 'audio/mpeg' },
   { name: 'Cache-Control', value: 'public, max-age=86400' }
@@ -823,14 +824,15 @@ export class BrowserPoolManager {
           const type = ev.resourceType;
           const url = String(ev.request?.url || '').toLowerCase();
           if (blockHeavyAssets && (type === 'Image' || /\.(png|jpg|jpeg|gif|webp|ico|bmp|svg)(\?|$)/i.test(url))) {
+            const isSvg = /\.svg(\?|$)/i.test(url);
             await page.send('Fetch.fulfillRequest', {
               requestId: ev.requestId,
               responseCode: 200,
               responseHeaders: [
-                { name: 'Content-Type', value: 'image/png' },
+                { name: 'Content-Type', value: isSvg ? 'image/svg+xml' : 'image/png' },
                 { name: 'Cache-Control', value: 'public, max-age=86400' }
               ],
-              body: TRANSPARENT_PNG_B64
+              body: isSvg ? TRANSPARENT_SVG_B64 : TRANSPARENT_PNG_B64
             });
             return;
           }

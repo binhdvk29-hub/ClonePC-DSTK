@@ -394,6 +394,12 @@ export function createDashboardServer({ store, coordinator, shutdownToken = '', 
         broadcast('state', coordinator.getDashboardSnapshot());
         return sendJson(res, r.ok ? 200 : 400, r);
       }
+      if (m === 'POST' && p === '/api/vuotai/recall') {
+        const body = await readBody(req);
+        const r = await coordinator.recallMissingVuotAiMembers({ pay: body.pay });
+        broadcast('state', coordinator.getDashboardSnapshot());
+        return sendJson(res, r.ok ? 200 : 400, r);
+      }
       if (m === 'POST' && p === '/api/vuotai/leave') {
         const r = await coordinator.leaveVuotAiRun();
         broadcast('state', coordinator.getDashboardSnapshot());

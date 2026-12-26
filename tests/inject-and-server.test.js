@@ -1669,6 +1669,41 @@ test('v1.0.35 Vuot Ai store defaults, history cap, patcher hooks, preflight & UI
     assert.equal(persistSandbox.o.mainLock, true);
     assert.ok(apSrc.includes('restoreIfNeeded()'));
 
+    // v1.0.48: live game.js?v=622 wrapped tradeApiAnchor with status: response.status must patch & preserve status
+    const v622TradeBlock =
+      'var localTradeApi = async function (url, options) {\n' +
+      '  const attempts = options && options.method === "POST" ? 2 : 1;\n' +
+      '  for (let attempt = 0; attempt < attempts; attempt++) {\n' +
+      '    let response;\n' +
+      '    try {\n' +
+      '      response = await fetch(url, {\n' +
+      '        cache: "no-store",\n' +
+      '        credentials: "same-origin",\n' +
+      '        signal: AbortSignal.timeout(10000),\n' +
+      '        ...options,\n' +
+      '      });\n' +
+      '    } catch (error) {\n' +
+      '      if (attempt + 1 < attempts) continue;\n' +
+      '      const message = error && error.name === "TimeoutError" ? "Máy chủ phản hồi quá chậm" : String(error && error.message || error);\n' +
+      '      throw Object.assign(new Error(message), { uncertain: !!(options && options.method === "POST") });\n' +
+      '    }\n' +
+      '    let result;\n' +
+      '    try {\n' +
+      '      result = await response.json();\n' +
+      '    } catch {\n' +
+      '      throw Object.assign(new Error("Phản hồi máy chủ không hợp lệ."), { uncertain: !!(options && options.method === "POST") });\n' +
+      '    }\n' +
+      '    if (!response.ok)\n' +
+      '      throw Object.assign(new Error(result.error || `HTTP ${response.status}`),\n' +
+      '        { uncertain: response.status >= 500, status: response.status });\n' +
+      '    return result;\n' +
+      '  }\n' +
+      '  throw new Error("Không thể kết nối máy chủ.");\n' +
+      '};';
+    const patchedTrade = patchGameScriptSource(v622TradeBlock);
+    assert.ok(patchedTrade.includes('const retryablePost ='), 'must patch live v=622 localTradeApi');
+    assert.ok(patchedTrade.includes('status: response.status'), 'must preserve HTTP status for Vuot Ai 402 flow');
+
     // v1.0.38: high-floor tower logic (towerEnemyHpPct, curFl != best, scaling ceiling, pSig bucket & dynamic sample window)
     assert.ok(patched.includes('towerEnemyHpPct:'));
     assert.ok(apSrc.includes('curFl !== state.towerStuckFloor'));

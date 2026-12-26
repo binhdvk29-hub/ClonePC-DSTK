@@ -2725,6 +2725,10 @@ var __vlmRestoreScrolls = function (saved) {
     '  }\n' +
     '  throw new Error("Không thể kết nối máy chủ.");\n' +
     '};';
+  const tradeApiAnchorV622 = tradeApiAnchor.replace(
+    '      throw Object.assign(new Error(result.error || `HTTP ${response.status}`), { uncertain: response.status >= 500 });',
+    '      throw Object.assign(new Error(result.error || `HTTP ${response.status}`),\n        { uncertain: response.status >= 500, status: response.status });'
+  );
   const tradeApiRepl =
     'var localTradeApi = async function (url, options) {\n' +
     '  const isPost = Boolean(options && options.method === "POST");\n' +
@@ -2765,12 +2769,14 @@ var __vlmRestoreScrolls = function (saved) {
     '      throw Object.assign(new Error("Phản hồi máy chủ không hợp lệ."), { uncertain: isPost });\n' +
     '    }\n' +
     '    if (!response.ok)\n' +
-    '      throw Object.assign(new Error(result.error || `HTTP ${response.status}`), { uncertain: response.status >= 500 });\n' +
+    '      throw Object.assign(new Error(result.error || `HTTP ${response.status}`), { uncertain: response.status >= 500, status: response.status });\n' +
     '    return result;\n' +
     '  }\n' +
     '  throw new Error("Không thể kết nối máy chủ.");\n' +
     '};';
-  if (patched.includes(tradeApiAnchor)) {
+  if (patched.includes(tradeApiAnchorV622)) {
+    patched = patched.replace(tradeApiAnchorV622, () => tradeApiRepl);
+  } else if (patched.includes(tradeApiAnchor)) {
     patched = patched.replace(tradeApiAnchor, () => tradeApiRepl);
   }
 

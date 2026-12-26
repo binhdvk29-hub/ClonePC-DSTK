@@ -1286,7 +1286,7 @@ export class Coordinator extends EventEmitter {
         } catch {}
       }
 
-      const visibleAutoConfig = { ...(acc.autoConfig || {}), treoMayToiManHinh: false };
+      const visibleAutoConfig = this._buildAutoConfigPayload(acc, rt, { treoMayToiManHinh: false });
       const autoInjectScript = buildAutoPilotInjectScript({
         tabIndex: 0,
         autoConfig: visibleAutoConfig,
@@ -1977,7 +1977,7 @@ export class Coordinator extends EventEmitter {
         if (!rt.autoInstalled || !verOk) {
           const autoScript = buildAutoPilotInjectScript({
             tabIndex: rt.tabIndex,
-            autoConfig: { ...(acc.autoConfig || {}), humanMode: Boolean(this.store.getSettings().humanMode) },
+            autoConfig: this._buildAutoConfigPayload(acc, rt, { humanMode: Boolean(this.store.getSettings().humanMode) }),
             touchMs: 0,
             immediate: true
           });
@@ -1987,7 +1987,7 @@ export class Coordinator extends EventEmitter {
           this._log(accountId, `Đã nạp lõi AutoPilot (${SCRIPT_VER})`);
         } else if (Date.now() - rt.lastAutoPushAt > 45000) {
           await rt.page.evaluate(buildPushAutoConfigScript({
-            autoConfig: { ...(acc.autoConfig || {}), humanMode: Boolean(this.store.getSettings().humanMode) },
+            autoConfig: this._buildAutoConfigPayload(acc, rt, { humanMode: Boolean(this.store.getSettings().humanMode) }),
             immediate: false
           }), false, 10000).catch(() => {});
           rt.lastAutoPushAt = Date.now();
@@ -2462,6 +2462,21 @@ export class Coordinator extends EventEmitter {
     return results;
   }
 
+  _buildAutoConfigPayload(acc, rt = null, extra = {}) {
+    const { vnDate } = getVnClock();
+    let startFloor = 0;
+    if (rt && rt.towerTrackDate === vnDate && Number(rt.towerStartFloorToday) > 0) {
+      startFloor = Math.floor(Number(rt.towerStartFloorToday));
+    } else if (acc?.dailyProgress?.towerFloorDate === vnDate && Number(acc.dailyProgress.towerStartFloorToday) > 0) {
+      startFloor = Math.floor(Number(acc.dailyProgress.towerStartFloorToday));
+    }
+    return {
+      ...(acc?.autoConfig || {}),
+      ...(startFloor > 0 ? { _towerStartFloorToday: startFloor, _towerFloorDate: vnDate } : {}),
+      ...extra
+    };
+  }
+
   async pushAutoConfigToRunning(accountId) {
     const acc = this.store.getAccount(accountId);
     const rt = this.workers.get(accountId);
@@ -2469,7 +2484,7 @@ export class Coordinator extends EventEmitter {
     if (rt.status === 'PAUSED_VISIBLE' && rt.visibleHandle) {
       await rt.visibleHandle.evaluate(
         buildPushAutoConfigScript({
-          autoConfig: { ...(acc.autoConfig || {}), treoMayToiManHinh: false },
+          autoConfig: this._buildAutoConfigPayload(acc, rt, { treoMayToiManHinh: false }),
           immediate: true
         })
       );
@@ -2478,7 +2493,7 @@ export class Coordinator extends EventEmitter {
     }
     if (!rt.page || rt.status !== 'RUNNING') return;
     await rt.page.evaluate(buildPushAutoConfigScript({
-      autoConfig: { ...(acc.autoConfig || {}), humanMode: Boolean(this.store.getSettings().humanMode) },
+      autoConfig: this._buildAutoConfigPayload(acc, rt, { humanMode: Boolean(this.store.getSettings().humanMode) }),
       immediate: true
     }), false);
     this._log(accountId, 'Đã cập nhật cấu hình Auto tức thì');

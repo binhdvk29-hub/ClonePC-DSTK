@@ -367,6 +367,9 @@ export function defaultVuotAiSettings() {
     autoAntiReflect: true,
     autoClaimXpAndMail: true,
     autoOpenChests: false,
+    autoUnlockAndFunnel: true,
+    funnelChestsToMain: true,
+    chestMaxExpPctPerDay: 95,
     paidBlockedTodayDate: '',
     lastRunDate: ''
   };
@@ -380,6 +383,8 @@ export function normalizeVuotAiSettings(raw = {}, base = null) {
   const members = Array.isArray(src.memberAccountIds)
     ? [...new Set(src.memberAccountIds.map((x) => String(x || '').trim()).filter(Boolean))].slice(0, 6)
     : [];
+  const rawExpCap = Number(src.chestMaxExpPctPerDay);
+  const chestMaxExpPctPerDay = Number.isFinite(rawExpCap) ? Math.max(0, Math.min(100, Math.floor(rawExpCap))) : 95;
   return {
     enabled: Boolean(src.enabled),
     scheduleMode: rawMode === 'MANUAL' ? 'MANUAL' : 'TIME',
@@ -393,6 +398,9 @@ export function normalizeVuotAiSettings(raw = {}, base = null) {
     autoAntiReflect: src.autoAntiReflect !== false,
     autoClaimXpAndMail: src.autoClaimXpAndMail !== false,
     autoOpenChests: Boolean(src.autoOpenChests),
+    autoUnlockAndFunnel: src.autoUnlockAndFunnel !== false,
+    funnelChestsToMain: src.funnelChestsToMain !== false,
+    chestMaxExpPctPerDay,
     paidBlockedTodayDate: String(src.paidBlockedTodayDate || '').trim(),
     lastRunDate: String(src.lastRunDate || '').trim()
   };
@@ -420,6 +428,7 @@ export function defaultSettings() {
     softReloadMinutes: 120,
     stallWatchdogMinutes: 10,
     goldRebalanceEnabled: false,
+    goldSetShareEnabled: false,
     horseShareEnabled: false,
     horseAutoOpenChests: false,
     horseAutoSellExcess: false,
@@ -793,7 +802,8 @@ export class ConfigStore {
       proxyGroups: [defaultDirectProxyGroup()],
       accounts: [],
       rareLootHistory: [],
-      vuotAiHistory: []
+      vuotAiHistory: [],
+      knbLedger: { vnDate: this._currentVnDate(), byAccount: {} }
     };
   }
 
@@ -885,7 +895,10 @@ export class ConfigStore {
         }),
         accounts,
         rareLootHistory: Array.isArray(parsed.rareLootHistory) ? parsed.rareLootHistory.slice(0, 120) : [],
-        vuotAiHistory: Array.isArray(parsed.vuotAiHistory) ? parsed.vuotAiHistory.slice(0, 30) : []
+        vuotAiHistory: Array.isArray(parsed.vuotAiHistory) ? parsed.vuotAiHistory.slice(0, 30) : [],
+        knbLedger: (parsed.knbLedger && typeof parsed.knbLedger === 'object' && parsed.knbLedger.byAccount && typeof parsed.knbLedger.byAccount === 'object')
+          ? { vnDate: String(parsed.knbLedger.vnDate || this._currentVnDate()), byAccount: parsed.knbLedger.byAccount }
+          : { vnDate: this._currentVnDate(), byAccount: {} }
       };
       if (migrated) this.save();
     } catch {
@@ -928,6 +941,7 @@ export class ConfigStore {
     next.softReloadMinutes = Math.max(30, Math.min(1440, Number(next.softReloadMinutes) || 120));
     next.stallWatchdogMinutes = Math.max(3, Math.min(60, Math.floor(Number(next.stallWatchdogMinutes) || 10)));
     next.goldRebalanceEnabled = Boolean(next.goldRebalanceEnabled);
+    next.goldSetShareEnabled = Boolean(next.goldSetShareEnabled);
     next.horseShareEnabled = Boolean(next.horseShareEnabled);
     next.horseAutoOpenChests = Boolean(next.horseAutoOpenChests);
     next.horseAutoSellExcess = Boolean(next.horseAutoSellExcess);
@@ -1815,6 +1829,7 @@ export class ConfigStore {
     if (!d) return false;
     if (this.data.lastStatsVnDate === d) return false;
     this.data.lastStatsVnDate = d;
+    this.data.knbLedger = { vnDate: d, byAccount: {} };
     for (const acc of this.data.accounts) {
       if (!acc.stats) {
         acc.stats = {
@@ -1883,6 +1898,116 @@ export class ConfigStore {
   listVuotAiHistory() {
     if (!Array.isArray(this.data.vuotAiHistory)) return [];
     return this.data.vuotAiHistory.slice(0, 30);
+  }
+
+  _ensureKnbLedger(vnDate = '') {
+    const d = String(vnDate || this._currentVnDate()).trim();
+    if (!this.data.knbLedger || typeof this.data.knbLedger !== 'object' || !this.data.knbLedger.byAccount || this.data.knbLedger.vnDate !== d) {
+      this.data.knbLedger = { vnDate: d, byAccount: {} };
+    }
+    return this.data.knbLedger;
+  }
+
+  recordKnbLedger(accId, vnDate = '', patch = {}) {
+    const id = String(accId || '').trim();
+    if (!id || !patch || typeof patch !== 'object') return null;
+    const ledger = this._ensureKnbLedger(vnDate);
+    const cur = ledger.byAccount[id] || {
+      ktcBought: 0,
+      goldSetKim: 0,
+      goldSetCount: 0,
+      wbDamage: 0,
+      wbHit1mSlots: [],
+      wbKimEst: 0,
+      vaPaidSpent: 0,
+      vaChestsOpened: 0,
+      vaFunneledVac: 0,
+      vaFunneledTtch: 0,
+      mailSentKnb: 0
+    };
+    let dirty = false;
+    if (typeof patch.ktcBought === 'number' && Number.isFinite(patch.ktcBought) && patch.ktcBought > cur.ktcBought) {
+      cur.ktcBought = Math.floor(patch.ktcBought);
+      dirty = true;
+    }
+    if (typeof patch.goldSetKim === 'number' && patch.goldSetKim > 0) {
+      cur.goldSetKim = (Number(cur.goldSetKim) || 0) + Math.floor(patch.goldSetKim);
+      dirty = true;
+    }
+    if (typeof patch.goldSetCount === 'number' && patch.goldSetCount > 0) {
+      cur.goldSetCount = (Number(cur.goldSetCount) || 0) + Math.floor(patch.goldSetCount);
+      dirty = true;
+    }
+    if (typeof patch.wbDamage === 'number' && Number.isFinite(patch.wbDamage) && patch.wbDamage > cur.wbDamage) {
+      cur.wbDamage = Math.floor(patch.wbDamage);
+      dirty = true;
+    }
+    if (patch.wbHit1mSlot) {
+      const slotKey = String(patch.wbHit1mSlot).trim();
+      if (!Array.isArray(cur.wbHit1mSlots)) cur.wbHit1mSlots = [];
+      if (slotKey && !cur.wbHit1mSlots.includes(slotKey)) {
+        cur.wbHit1mSlots.push(slotKey);
+        cur.wbKimEst = (Number(cur.wbKimEst) || 0) + 50;
+        dirty = true;
+      }
+    }
+    for (const k of ['vaPaidSpent', 'vaChestsOpened', 'vaFunneledVac', 'vaFunneledTtch', 'mailSentKnb']) {
+      if (typeof patch[k] === 'number' && patch[k] > 0) {
+        cur[k] = (Number(cur[k]) || 0) + Math.floor(patch[k]);
+        dirty = true;
+      }
+    }
+    if (dirty) {
+      ledger.byAccount[id] = cur;
+      this.save();
+    }
+    return cur;
+  }
+
+  getKnbLedger(vnDate = '') {
+    const ledger = this._ensureKnbLedger(vnDate || this.data.lastStatsVnDate || this._currentVnDate());
+    const totals = {
+      ktcBought: 0,
+      goldSetKim: 0,
+      goldSetCount: 0,
+      wbKimEst: 0,
+      wbHit1mCount: 0,
+      vaPaidSpent: 0,
+      vaChestsOpened: 0,
+      vaFunneledVac: 0,
+      vaFunneledTtch: 0,
+      mailSentKnb: 0,
+      netKnbEst: 0
+    };
+    const byAccount = {};
+    for (const [id, rec] of Object.entries(ledger.byAccount || {})) {
+      const item = {
+        ktcBought: Math.max(0, Number(rec.ktcBought) || 0),
+        goldSetKim: Math.max(0, Number(rec.goldSetKim) || 0),
+        goldSetCount: Math.max(0, Number(rec.goldSetCount) || 0),
+        wbDamage: Math.max(0, Number(rec.wbDamage) || 0),
+        wbHit1mSlots: Array.isArray(rec.wbHit1mSlots) ? rec.wbHit1mSlots.slice() : [],
+        wbKimEst: Math.max(0, Number(rec.wbKimEst) || 0),
+        vaPaidSpent: Math.max(0, Number(rec.vaPaidSpent) || 0),
+        vaChestsOpened: Math.max(0, Number(rec.vaChestsOpened) || 0),
+        vaFunneledVac: Math.max(0, Number(rec.vaFunneledVac) || 0),
+        vaFunneledTtch: Math.max(0, Number(rec.vaFunneledTtch) || 0),
+        mailSentKnb: Math.max(0, Number(rec.mailSentKnb) || 0)
+      };
+      byAccount[id] = item;
+      totals.ktcBought += item.ktcBought;
+      totals.goldSetKim += item.goldSetKim;
+      totals.goldSetCount += item.goldSetCount;
+      totals.wbKimEst += item.wbKimEst;
+      totals.wbHit1mCount += item.wbHit1mSlots.length;
+      totals.vaPaidSpent += item.vaPaidSpent;
+      totals.vaChestsOpened += item.vaChestsOpened;
+      totals.vaFunneledVac += item.vaFunneledVac;
+      totals.vaFunneledTtch += item.vaFunneledTtch;
+      totals.mailSentKnb += item.mailSentKnb;
+    }
+    totals.netKnbEst = totals.ktcBought + totals.goldSetKim + totals.wbKimEst - totals.vaPaidSpent - (totals.vaChestsOpened * 25);
+    return { vnDate: ledger.vnDate, byAccount, totals };
   }
 
   resetDailyProgress(accId = null) {

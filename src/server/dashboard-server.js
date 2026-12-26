@@ -371,6 +371,19 @@ export function createDashboardServer({ store, coordinator, shutdownToken = '', 
         broadcast('state', coordinator.getDashboardSnapshot());
         return sendJson(res, 200, r);
       }
+      if (m === 'POST' && p === '/api/gold-set-share/run') {
+        const r = await coordinator._maybeRunGoldSetShare({ manual: true });
+        broadcast('state', coordinator.getDashboardSnapshot());
+        return sendJson(res, 200, r);
+      }
+      if (m === 'POST' && p === '/api/vuot-ai/funnel-loot') {
+        const body = await readJsonBody(req).catch(() => ({}));
+        const r = await coordinator.unlockAndFunnelVuotAiLoot({
+          includeChests: body.includeChests !== undefined ? Boolean(body.includeChests) : null
+        });
+        broadcast('state', coordinator.getDashboardSnapshot());
+        return sendJson(res, 200, r);
+      }
       if (m === 'POST' && p === '/api/hkmp-shards/scan') {
         const r = await coordinator.scanHkmpShards();
         broadcast('state', coordinator.getDashboardSnapshot());

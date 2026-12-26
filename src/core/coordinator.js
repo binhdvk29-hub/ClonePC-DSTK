@@ -60,6 +60,225 @@ function probeTcpReachable(host, port, timeoutMs = 3500) {
   });
 }
 
+export function computeGoldRebalanceNeed({
+  goldVan = 0,
+  knbBoughtToday = 0,
+  knbDailyLimit = 1000,
+  minKeepVan = 12000,
+  targetTopupVan = 18000
+} = {}) {
+  const curGold = Math.max(0, Number(goldVan) || 0);
+  const bought = Math.max(0, Math.floor(Number(knbBoughtToday) || 0));
+  const limit = Math.max(1, Math.floor(Number(knbDailyLimit) || 1000));
+  const knbRem = Math.max(0, limit - bought);
+  const knbNeedVan = knbRem > 0 ? (knbRem * 10 + 2000) : 0;
+  const effMin = Math.max(Math.max(1000, Number(minKeepVan) || 12000), Math.min(12000, knbNeedVan));
+  const effTarget = Math.max(Math.max(effMin + 1000, Number(targetTopupVan) || 18000), knbNeedVan + 2000);
+  return {
+    needGold: curGold < effMin,
+    knbRem,
+    knbNeedVan,
+    effMin,
+    effTarget,
+    shortfallVan: Math.max(0, effTarget - curGold)
+  };
+}
+
+const GOLD_SET_SHARE_PRIORITY = [
+  { id: 'an_bang', key: 'anbang', name: 'An Bang', kim: 50 },
+  { id: 'dong_sat', key: 'dongsat', name: 'Động Sát', kim: 35 },
+  { id: 'dinh_quoc', key: 'dinhquoc', name: 'Định Quốc', kim: 30 },
+  { id: 'thien_hoang', key: 'thienhoang', name: 'Thiên Hoàng', kim: 30 },
+  { id: 'kim_phong', key: 'kimphong', name: 'Kim Phong', kim: 20 }
+];
+
+export function pickGoldSetShareTransfers(snapshots, {
+  enabledSetIds = ['kim_phong', 'thien_hoang', 'dinh_quoc', 'dong_sat', 'an_bang'],
+  manual = false,
+  now = Date.now(),
+  sentAtMap = new Map(),
+  cooldownMs = 15 * 60_000,
+  maxTransfers = manual ? 10 : 3
+} = {}) {
+  const list = Array.isArray(snapshots) ? snapshots : [];
+  if (list.length < 2) return [];
+  const allowed = new Set(Array.isArray(enabledSetIds) ? enabledSetIds.map((x) => String(x || '').trim()).filter(Boolean) : []);
+  if (allowed.size === 0) return [];
+
+  const accStates = list.map((s) => ({
+    accountId: s.accountId,
+    username: s.username || s.charName || s.accountId,
+    charName: String(s.charName || '').trim(),
+    role: s.role || 'CLONE',
+    used: Math.max(0, Math.floor(Number(s.used) || 0)),
+    daily: Math.max(1, Math.floor(Number(s.daily) || 10)),
+    freeSlots: Math.max(0, Math.floor(Number(s.freeSlots) || 0)),
+    transferInProgress: Boolean(s.transferInProgress),
+    pieces: (Array.isArray(s.pieces) ? s.pieces : []).filter((p) => p && p.uid != null && p.pieceName && allowed.has(p.setId)).map((p) => ({ ...p }))
+  }));
+
+  // Discover canonical piece name lists per setId from what exists across accounts + totalPieces
+  const pieceNamesBySet = new Map();
+  const totalBySet = new Map();
+  for (const a of accStates) {
+    for (const p of a.pieces) {
+      if (!pieceNamesBySet.has(p.setId)) pieceNamesBySet.set(p.setId, new Set());
+      pieceNamesBySet.get(p.setId).add(p.pieceName);
+      if (Number(p.totalPieces) > 0) {
+        totalBySet.set(p.setId, Math.max(totalBySet.get(p.setId) || 0, Number(p.totalPieces)));
+      }
+    }
+  }
+
+  const usedUids = new Set();
+  const plannedMoves = []; // { fromAccountId, toAccountId, toCharName, setId, setName, kim, uid, pieceName }
+
+  const countOwnedDistinct = (acc, setId) => {
+    const m = new Map();
+    for (const p of acc.pieces) {
+      if (p.setId !== setId || usedUids.has(`${acc.accountId}:${p.uid}`)) continue;
+      if (!m.has(p.pieceName)) m.set(p.pieceName, []);
+      m.get(p.pieceName).push(p);
+    }
+    return m;
+  };
+
+  for (const setDef of GOLD_SET_SHARE_PRIORITY) {
+    if (!allowed.has(setDef.id)) continue;
+    const allNames = [...(pieceNamesBySet.get(setDef.id) || [])];
+    const reqTotal = totalBySet.get(setDef.id) || 0;
+    if (reqTotal <= 0 || allNames.length < reqTotal) continue;
+
+    // 1. Reserve already-complete sets on single accounts without mailing
+    for (const acc of accStates) {
+      while (acc.used < acc.daily) {
+        const owned = countOwnedDistinct(acc, setDef.id);
+        if (owned.size < reqTotal) break;
+        for (const nm of allNames) {
+          const arr = owned.get(nm);
+          if (arr && arr.length > 0) usedUids.add(`${acc.accountId}:${arr[0].uid}`);
+        }
+        acc.used += 1;
+      }
+    }
+
+    // 2. Iteratively assemble missing sets across accounts
+    let safety = 20;
+    while (safety-- > 0) {
+      if (plannedMoves.length >= maxTransfers * 4) break;
+      // Verify global supply still has >= 1 of each required piece
+      const globalMap = new Map();
+      for (const nm of allNames) globalMap.set(nm, []);
+      for (const acc of accStates) {
+        for (const p of acc.pieces) {
+          if (p.setId !== setDef.id || usedUids.has(`${acc.accountId}:${p.uid}`)) continue;
+          if (globalMap.has(p.pieceName)) globalMap.get(p.pieceName).push({ acc, p });
+        }
+      }
+      if (allNames.some((nm) => (globalMap.get(nm) || []).length === 0)) break;
+
+      // Pick best receiver (quota left, free slots, fewest missing, then most quota left, then MAIN)
+      const candidates = [];
+      for (const rec of accStates) {
+        if (!rec.charName || rec.used >= rec.daily) continue;
+        const owned = countOwnedDistinct(rec, setDef.id);
+        const missing = allNames.filter((nm) => !owned.has(nm));
+        if (missing.length === 0 || rec.freeSlots < missing.length + 2) continue;
+        candidates.push({ rec, owned, missing });
+      }
+      if (candidates.length === 0) break;
+      candidates.sort((a, b) => {
+        if (a.missing.length !== b.missing.length) return a.missing.length - b.missing.length;
+        const aRem = a.rec.daily - a.rec.used;
+        const bRem = b.rec.daily - b.rec.used;
+        if (aRem !== bRem) return bRem - aRem;
+        return (b.rec.role === 'MAIN' ? 1 : 0) - (a.rec.role === 'MAIN' ? 1 : 0);
+      });
+
+      const chosen = candidates[0];
+      const tempReserved = new Set();
+      const picks = [];
+      let possible = true;
+      for (const nm of chosen.missing) {
+        const donors = (globalMap.get(nm) || [])
+          .filter(({ acc, p }) => {
+            if (acc.accountId === chosen.rec.accountId) return false;
+            if (acc.transferInProgress) return false;
+            if (!manual && now - (sentAtMap.get(acc.accountId) || 0) < cooldownMs) return false;
+            return !tempReserved.has(`${acc.accountId}:${p.uid}`);
+          })
+          .sort((a, b) => {
+            const aDup = (countOwnedDistinct(a.acc, setDef.id).get(nm) || []).length >= 2 ? 1 : 0;
+            const bDup = (countOwnedDistinct(b.acc, setDef.id).get(nm) || []).length >= 2 ? 1 : 0;
+            if (aDup !== bDup) return bDup - aDup;
+            const aCap = a.acc.used >= a.acc.daily ? 1 : 0;
+            const bCap = b.acc.used >= b.acc.daily ? 1 : 0;
+            if (aCap !== bCap) return bCap - aCap;
+            return countOwnedDistinct(a.acc, setDef.id).size - countOwnedDistinct(b.acc, setDef.id).size;
+          });
+        if (donors.length === 0) {
+          possible = false;
+          break;
+        }
+        const best = donors[0];
+        tempReserved.add(`${best.acc.accountId}:${best.p.uid}`);
+        picks.push(best);
+      }
+      if (!possible) break;
+
+      // Reserve receiver's own pieces and donor pieces
+      for (const nm of allNames) {
+        const ownArr = chosen.owned.get(nm);
+        if (ownArr && ownArr.length > 0) usedUids.add(`${chosen.rec.accountId}:${ownArr[0].uid}`);
+      }
+      for (const pk of picks) {
+        usedUids.add(`${pk.acc.accountId}:${pk.p.uid}`);
+        plannedMoves.push({
+          fromAccountId: pk.acc.accountId,
+          fromUsername: pk.acc.username,
+          toAccountId: chosen.rec.accountId,
+          toCharName: chosen.rec.charName,
+          toUsername: chosen.rec.username,
+          setId: setDef.id,
+          setName: setDef.name,
+          kim: setDef.kim,
+          uid: pk.p.uid,
+          pieceName: pk.p.pieceName
+        });
+        if (!manual) sentAtMap.set(pk.acc.accountId, now);
+      }
+      chosen.rec.freeSlots -= picks.length;
+      chosen.rec.used += 1;
+    }
+  }
+
+  // Group moves by (fromAccountId -> toAccountId), max 10 items per mail
+  const grouped = new Map();
+  for (const mv of plannedMoves) {
+    const key = `${mv.fromAccountId}->${mv.toAccountId}`;
+    if (!grouped.has(key)) {
+      grouped.set(key, {
+        fromAccountId: mv.fromAccountId,
+        fromUsername: mv.fromUsername,
+        toAccountId: mv.toAccountId,
+        toCharName: mv.toCharName,
+        toUsername: mv.toUsername,
+        setId: mv.setId,
+        setName: mv.setName,
+        kim: mv.kim,
+        itemUids: [],
+        pieceNames: []
+      });
+    }
+    const g = grouped.get(key);
+    if (g.itemUids.length < 10) {
+      g.itemUids.push(mv.uid);
+      g.pieceNames.push(mv.pieceName);
+    }
+  }
+  return [...grouped.values()].slice(0, maxTransfers);
+}
+
 export function pickHorseShareTransfers(snapshots, { manual = false, now = Date.now(), sentAtMap = new Map(), cooldownMs = 10 * 60_000, maxTransfers = manual ? 6 : 1 } = {}) {
   const list = Array.isArray(snapshots) ? snapshots : [];
   if (list.length < 2) return [];
@@ -392,6 +611,9 @@ export class Coordinator extends EventEmitter {
     this._goldRebalanceRecvAt = new Map();
     this._goldRebalanceSentAt = new Map();
     this._goldRebalanceBusy = false;
+    this._lastGoldSetShareAt = 0;
+    this._goldSetShareSentAt = new Map();
+    this._goldSetShareBusy = false;
     this._lastHorseShareAt = 0;
     this._horseShareSentAt = new Map();
     this._horseShareBusy = false;
@@ -1620,6 +1842,31 @@ export class Coordinator extends EventEmitter {
         const { vnDate } = getVnClock();
         this.store.recordAccountLbstBossKill(accountId, vnDate, msg.data.lbstBossHkKills);
       }
+      {
+        const { vnDate: ldgDate } = getVnClock();
+        const ldgPatch = {};
+        if (typeof msg.data.knbBoughtToday === 'number' && msg.data.knbBoughtToday > 0) {
+          ldgPatch.ktcBought = msg.data.knbBoughtToday;
+        }
+        if (typeof msg.data.wbDamage === 'number' && msg.data.wbDamage > 0) {
+          ldgPatch.wbDamage = msg.data.wbDamage;
+          if (msg.data.wbDamage >= 1_000_000 || msg.data.wbHit1m) {
+            ldgPatch.wbHit1mSlot = String(msg.data.wbEventId || `${ldgDate}-wb`);
+          }
+        }
+        if (Object.keys(ldgPatch).length > 0) {
+          this.store.recordKnbLedger(accountId, ldgDate, ldgPatch);
+        }
+        if (Array.isArray(msg.data.goldSetLedgerEvents) && msg.data.goldSetLedgerEvents.length > 0) {
+          for (const ev of msg.data.goldSetLedgerEvents) {
+            if (!ev || !(Number(ev.kim) > 0 || Number(ev.exchanged) > 0)) continue;
+            this.store.recordKnbLedger(accountId, ldgDate, {
+              goldSetKim: Number(ev.kim) || 0,
+              goldSetCount: Number(ev.exchanged) || 0
+            });
+          }
+        }
+      }
       if (Array.isArray(msg.data.newRareLoots) && msg.data.newRareLoots.length > 0) {
         const { vnDate } = getVnClock();
         const accRare = this.store.getAccount(accountId);
@@ -2425,6 +2672,10 @@ export class Coordinator extends EventEmitter {
           tRt.captainRelayHoldUntil = Date.now() + (15 + Math.floor(Math.random() * 31)) * 60_000;
         }
         this.store.recordTransferStats(accountId, { knb: totalKnb, items: totalItems });
+        if (totalKnb > 0) {
+          const { vnDate: tVnDate } = getVnClock();
+          this.store.recordKnbLedger(accountId, tVnDate, { mailSentKnb: totalKnb });
+        }
         if (isMain) {
           this._log(accountId, `📦 Nick Chính đã dồn Thư đi [${targetChar}]: ${totalKnb.toLocaleString('vi-VN')} KNB không khóa + ${totalItems} vật phẩm`, 'success');
         } else {
@@ -2678,6 +2929,7 @@ export class Coordinator extends EventEmitter {
         }
         await this._runSchedulerStep().catch(() => {});
         this._maybeRunGoldRebalance().catch(() => {});
+        this._maybeRunGoldSetShare({ manual: false }).catch(() => {});
         this._maybeRunHorseShare({ manual: false }).catch(() => {});
       }
 
@@ -3758,6 +4010,7 @@ export class Coordinator extends EventEmitter {
         pausedVisibleCount,
         knbSentToday,
         itemsSentToday,
+        knbLedger: this.store.getKnbLedger(),
         farmDoneCount,
         totalEnabled: enabledAccounts.length,
         dailyDoneCount,
@@ -3844,19 +4097,44 @@ export class Coordinator extends EventEmitter {
       .filter(({ acc, rt }) => rt && rt.status === 'RUNNING' && rt.page && rt.gold > 0 && (rt.charName || acc.charName));
     if (running.length < 2) return;
 
-    const recipient = running.find(({ acc, rt }) => {
-      if (rt.gold >= minKeep) return false;
-      const lastRecv = this._goldRebalanceRecvAt.get(acc.id) || 0;
-      return now - lastRecv >= 4 * 3600_000;
-    });
-    if (!recipient) return;
+    const recipientEntry = running
+      .map(({ acc, rt }) => {
+        const tel = rt.telemetry || {};
+        const need = computeGoldRebalanceNeed({
+          goldVan: rt.gold,
+          knbBoughtToday: tel.knbBoughtToday,
+          knbDailyLimit: tel.knbDailyLimit || 1000,
+          minKeepVan: minKeep,
+          targetTopupVan: targetTopup
+        });
+        return { acc, rt, need };
+      })
+      .filter(({ acc, need }) => {
+        if (!need.needGold) return false;
+        const lastRecv = this._goldRebalanceRecvAt.get(acc.id) || 0;
+        return now - lastRecv >= 4 * 3600_000;
+      })
+      .sort((a, b) => {
+        if ((b.need.knbRem > 0 ? 1 : 0) !== (a.need.knbRem > 0 ? 1 : 0)) {
+          return (b.need.knbRem > 0 ? 1 : 0) - (a.need.knbRem > 0 ? 1 : 0);
+        }
+        return b.need.shortfallVan - a.need.shortfallVan;
+      })[0];
+    if (!recipientEntry) return;
+    const recipient = recipientEntry;
 
     const recGroup = recipient.rt.effectiveProxyGroupId || recipient.acc.proxyGroupId || 'direct';
     const donors = running
-      .filter(({ acc, rt }) => {
+      .map(({ acc, rt }) => {
+        const tel = rt.telemetry || {};
+        const donorKnbRem = Math.max(0, (Number(tel.knbDailyLimit) || 1000) - (Number(tel.knbBoughtToday) || 0));
+        const safeReserve = Math.max(donorReserve, donorKnbRem * 10 + 3000);
+        return { acc, rt, safeReserve };
+      })
+      .filter(({ acc, rt, safeReserve }) => {
         if (acc.id === recipient.acc.id) return false;
         if (rt.transferInProgress) return false;
-        if (rt.gold <= donorReserve) return false;
+        if (rt.gold <= safeReserve) return false;
         const lastSent = this._goldRebalanceSentAt.get(acc.id) || 0;
         return now - lastSent >= 3600_000;
       })
@@ -3867,13 +4145,13 @@ export class Coordinator extends EventEmitter {
         const aCap = this._isProxyCaptain(a.acc) ? 1 : 0;
         const bCap = this._isProxyCaptain(b.acc) ? 1 : 0;
         if (aCap !== bCap) return bCap - aCap;
-        return b.rt.gold - a.rt.gold;
+        return (b.rt.gold - b.safeReserve) - (a.rt.gold - a.safeReserve);
       });
     const donor = donors[0];
     if (!donor) return;
 
-    const rawNeed = Math.max(1000, targetTopup - recipient.rt.gold);
-    const avail = Math.max(0, donor.rt.gold - donorReserve);
+    const rawNeed = Math.max(1000, recipient.need.shortfallVan);
+    const avail = Math.max(0, donor.rt.gold - donor.safeReserve);
     let sendVan = Math.floor(Math.min(rawNeed, avail) / 500) * 500;
     if (sendVan < 1000) sendVan = Math.min(rawNeed, avail);
     if (sendVan < 1000) return;
@@ -3915,6 +4193,151 @@ export class Coordinator extends EventEmitter {
     } finally {
       donor.rt.transferInProgress = false;
       this._goldRebalanceBusy = false;
+    }
+  }
+
+  async _maybeRunGoldSetShare({ manual = false } = {}) {
+    if (this._goldSetShareBusy) return { ok: false, sent: 0, exchanged: 0, kim: 0, reason: 'busy' };
+    const settings = this.store.getSettings();
+    if (!manual && !settings.goldSetShareEnabled) return { ok: true, sent: 0, exchanged: 0, kim: 0, reason: 'disabled' };
+    const now = Date.now();
+    if (!manual && now < (this._lastGoldSetShareAt || 0)) return { ok: true, sent: 0, exchanged: 0, kim: 0, reason: 'cooldown' };
+    if (!manual) {
+      this._lastGoldSetShareAt = now + (20 + Math.floor(Math.random() * 11)) * 60_000;
+    }
+
+    const running = this.store.listAccounts()
+      .filter((a) => a.enabled)
+      .map((acc) => ({ acc, rt: this.workers.get(acc.id) }))
+      .filter(({ acc, rt }) => rt && rt.status === 'RUNNING' && rt.page && (rt.charName || acc.charName));
+    if (running.length < 2) return { ok: true, sent: 0, exchanged: 0, kim: 0, reason: 'need_2_running' };
+
+    this._goldSetShareBusy = true;
+    try {
+      const snaps = [];
+      const enabledSets = new Set();
+      for (const { acc, rt } of running) {
+        const list = (acc.autoConfig?.autoExchangeGoldSets !== false && Array.isArray(acc.autoConfig?.exchangeGoldSets))
+          ? acc.autoConfig.exchangeGoldSets
+          : ['kim_phong', 'thien_hoang', 'dinh_quoc'];
+        for (const sid of list) enabledSets.add(sid);
+        try {
+          const snap = await rt.page.evaluate(
+            `(async function(){
+              if (!window.__VLM_GAME_ACTIONS__ || typeof window.__VLM_GAME_ACTIONS__.getGoldSetPieceSnapshot !== 'function') return { ok: false, pieces: [] };
+              return await window.__VLM_GAME_ACTIONS__.getGoldSetPieceSnapshot();
+            })()`,
+            true,
+            15000
+          );
+          if (snap && snap.ok) {
+            snaps.push({
+              accountId: acc.id,
+              username: acc.username,
+              charName: snap.charName || rt.charName || acc.charName,
+              role: acc.role || 'CLONE',
+              used: snap.used,
+              daily: snap.daily,
+              freeSlots: snap.freeSlots,
+              transferInProgress: Boolean(rt.transferInProgress),
+              pieces: Array.isArray(snap.pieces) ? snap.pieces : []
+            });
+          }
+        } catch {}
+      }
+      if (snaps.length < 2 || enabledSets.size === 0) {
+        return { ok: true, sent: 0, exchanged: 0, kim: 0, reason: 'no_pieces' };
+      }
+      const plan = pickGoldSetShareTransfers(snaps, {
+        enabledSetIds: [...enabledSets],
+        manual,
+        now,
+        sentAtMap: this._goldSetShareSentAt
+      });
+      if (!plan.length) {
+        return { ok: true, sent: 0, exchanged: 0, kim: 0, reason: 'no_complete_set' };
+      }
+
+      let sent = 0;
+      const receiverIds = new Set();
+      for (const mv of plan) {
+        const donorRt = this.workers.get(mv.fromAccountId);
+        if (!donorRt || !donorRt.page || donorRt.transferInProgress) continue;
+        donorRt.transferInProgress = true;
+        try {
+          const payloadJson = JSON.stringify({
+            toName: mv.toCharName,
+            itemUids: mv.itemUids,
+            gold: 0,
+            knb: 0,
+            note: 'ghep bo hk'
+          });
+          const r = await donorRt.page.evaluate(
+            `(async function(){
+              if (!window.__VLM_EXTRAS__ || typeof window.__VLM_EXTRAS__.sendMail !== 'function') return { ok: false, error: 'no_bridge' };
+              return await window.__VLM_EXTRAS__.sendMail(${payloadJson});
+            })()`,
+            true,
+            20000
+          );
+          if (r && r.ok) {
+            sent += mv.itemUids.length;
+            receiverIds.add(mv.toAccountId);
+            this._log(
+              mv.fromAccountId,
+              `🟡 [Ghép HKC] ${mv.fromUsername} → ${mv.toUsername} (${mv.setName}): gửi ${mv.itemUids.length} món (${mv.pieceNames.join(', ')})`,
+              'success'
+            );
+          } else {
+            this._log(mv.fromAccountId, `⚠️ [Ghép HKC] Gửi thất bại: ${r?.error || r?.reason || 'unknown'}`, 'warn');
+          }
+        } catch (err) {
+          this._log(mv.fromAccountId, `⚠️ [Ghép HKC] Lỗi gửi: ${err.message}`, 'warn');
+        } finally {
+          donorRt.transferInProgress = false;
+        }
+      }
+
+      let exchanged = 0;
+      let kim = 0;
+      if (receiverIds.size > 0) {
+        await new Promise((r) => setTimeout(r, 1500));
+        const { vnDate } = getVnClock();
+        const setIdsJson = JSON.stringify([...enabledSets]);
+        for (const rid of receiverIds) {
+          const recRt = this.workers.get(rid);
+          if (!recRt || !recRt.page) continue;
+          try {
+            await recRt.page.evaluate(
+              `(async function(){
+                if (window.__VLM_EXTRAS__ && typeof window.__VLM_EXTRAS__.claimAllMail === 'function') {
+                  return await window.__VLM_EXTRAS__.claimAllMail();
+                }
+                return { ok: false };
+              })()`,
+              true,
+              20000
+            );
+            const ex = await recRt.page.evaluate(
+              `(async function(){
+                if (!window.__VLM_GAME_ACTIONS__ || typeof window.__VLM_GAME_ACTIONS__.exchangeGoldSets !== 'function') return { ok: false, exchanged: 0, kim: 0 };
+                return await window.__VLM_GAME_ACTIONS__.exchangeGoldSets(${setIdsJson});
+              })()`,
+              true,
+              25000
+            );
+            if (ex && ex.exchanged > 0) {
+              exchanged += Number(ex.exchanged) || 0;
+              kim += Number(ex.kim) || 0;
+              this.store.recordKnbLedger(rid, vnDate, { goldSetKim: Number(ex.kim) || 0, goldSetCount: Number(ex.exchanged) || 0 });
+              this._log(rid, `👑 [Ghép HKC] Đã đổi ${ex.exchanged} bộ (${(ex.sets || []).join(', ')}) → +${ex.kim} KNB qua Thư (${ex.used}/${ex.daily})`, 'success');
+            }
+          } catch {}
+        }
+      }
+      return { ok: true, sent, exchanged, kim, transfers: plan.length };
+    } finally {
+      this._goldSetShareBusy = false;
     }
   }
 
@@ -4725,6 +5148,10 @@ export class Coordinator extends EventEmitter {
     if (cfg.autoClaimXpAndMail !== false) {
       await this.claimVuotAiXp().catch(() => {});
     }
+    if (cfg.autoUnlockAndFunnel !== false) {
+      await new Promise((r) => setTimeout(r, 1500));
+      await this.unlockAndFunnelVuotAiLoot({ includeChests: cfg.funnelChestsToMain !== false }).catch(() => {});
+    }
     if (cfg.autoOpenChests) {
       await this.openVuotAiChests(1).catch(() => {});
     }
@@ -4872,6 +5299,12 @@ export class Coordinator extends EventEmitter {
     this.vuotAiState.startedAt = Date.now();
     this.vuotAiState.readyToStart = false;
     this.vuotAiState.stepText = `⚔️ Đang Vượt Ải (Mã phòng ${code})`;
+    if (this.vuotAiState.pay) {
+      const { vnDate: vaDate } = getVnClock();
+      for (const id of memberIds) {
+        this.store.recordKnbLedger(id, vaDate, { vaPaidSpent: 100 });
+      }
+    }
     for (const id of memberIds) {
       await this._evalVuotAi(id, 'window.__VLM_VUOT_AI__ && window.__VLM_VUOT_AI__.refreshNative()');
     }
@@ -5124,17 +5557,99 @@ export class Coordinator extends EventEmitter {
   }
 
   async openVuotAiChests(count = 1) {
+    const cfg = this._getVuotAiConfig();
     const { memberIds } = this._getVuotAiTeam();
     const qty = Math.max(1, Math.min(20, Math.floor(Number(count) || 1)));
+    const maxExpPct = Number.isFinite(Number(cfg.chestMaxExpPctPerDay)) ? Math.max(0, Math.min(100, Math.floor(Number(cfg.chestMaxExpPctPerDay)))) : 95;
+    const { vnDate } = getVnClock();
     const results = [];
+    let totalOpened = 0;
+    let cappedCount = 0;
     for (const id of memberIds) {
       const snap = this.vuotAiState.snapshots?.[id];
       if (snap && (snap.chests <= 0 || snap.keys <= 0)) continue;
-      const r = await this._evalVuotAi(id, `window.__VLM_VUOT_AI__ ? window.__VLM_VUOT_AI__.openChests(${qty}) : { ok: false }`);
+      const r = await this._evalVuotAi(id, `window.__VLM_VUOT_AI__ ? window.__VLM_VUOT_AI__.openChests(${qty}, ${maxExpPct}) : { ok: false }`);
+      const opened = Number(r?.opened) || 0;
+      totalOpened += opened;
+      if (r?.stoppedByExpCap) cappedCount++;
+      if (opened > 0) this.store.recordKnbLedger(id, vnDate, { vaChestsOpened: opened });
       results.push({ accountId: id, ...r });
     }
-    this._log(null, `⛩️ Đã thử mở Rương Vượt Ải (${qty}) cho ${results.length} acc đủ Chìa Khóa.`);
-    return { ok: true, results };
+    const capNote = cappedCount > 0 ? ` · ${cappedCount} acc dừng tại trần EXP ngày (${maxExpPct}%)` : '';
+    this._log(null, `⛩️ Mở Rương Vượt Ải: đã mở ${totalOpened} rương trên ${results.length} acc${capNote}.`);
+    return { ok: true, opened: totalOpened, cappedCount, results };
+  }
+
+  async unlockAndFunnelVuotAiLoot({ includeChests = null } = {}) {
+    const cfg = this._getVuotAiConfig();
+    const wantChests = includeChests === null ? (cfg.funnelChestsToMain !== false) : Boolean(includeChests);
+    const allEnabled = this.store.listAccounts().filter((a) => a.enabled);
+    const mainAcc = allEnabled.find((a) => a.role === 'MAIN') || null;
+    const mainName = String(mainAcc ? (this.workers.get(mainAcc.id)?.charName || mainAcc.charName || '') : '').trim();
+    const online = allEnabled
+      .map((acc) => ({ acc, rt: this.workers.get(acc.id) }))
+      .filter(({ rt }) => rt && rt.status === 'RUNNING' && rt.page);
+    if (!online.length) return { ok: true, unlocked: 0, sentVac: 0, sentTtch: 0, reason: 'none_running' };
+
+    const { vnDate } = getVnClock();
+    let unlocked = 0;
+    let sentVac = 0;
+    let sentTtch = 0;
+    for (const { acc, rt } of online) {
+      if (rt.transferInProgress) continue;
+      try {
+        await rt.page.evaluate(
+          `(async function(){
+            if (window.__VLM_EXTRAS__ && typeof window.__VLM_EXTRAS__.claimAllMail === 'function') {
+              return await window.__VLM_EXTRAS__.claimAllMail();
+            }
+            return { ok: false };
+          })()`,
+          true,
+          20000
+        );
+        const uRes = await this._evalVuotAi(
+          acc.id,
+          `window.__VLM_VUOT_AI__ && window.__VLM_VUOT_AI__.unlockAndCollectValuables ? window.__VLM_VUOT_AI__.unlockAndCollectValuables({ includeChests: ${wantChests ? 'true' : 'false'} }) : { ok: false, unlockedCount: 0, transferableUids: [] }`
+        );
+        if (uRes && uRes.ok) {
+          unlocked += Number(uRes.unlockedCount) || 0;
+          const uids = Array.isArray(uRes.transferableUids) ? uRes.transferableUids : [];
+          if (acc.role !== 'MAIN' && mainAcc && mainName && uids.length > 0) {
+            rt.transferInProgress = true;
+            try {
+              const payloadJson = JSON.stringify({ toName: mainName, itemUids: uids.slice(0, 10), gold: 0, knb: 0, note: 'do va' });
+              const sr = await rt.page.evaluate(
+                `(async function(){
+                  if (!window.__VLM_EXTRAS__ || typeof window.__VLM_EXTRAS__.sendMail !== 'function') return { ok: false, error: 'no_bridge' };
+                  return await window.__VLM_EXTRAS__.sendMail(${payloadJson});
+                })()`,
+                true,
+                20000
+              );
+              if (sr && sr.ok) {
+                const vq = Number(uRes.vacQty) || 0;
+                const tq = Number(uRes.ttchQty) || 0;
+                sentVac += vq;
+                sentTtch += tq;
+                this.store.recordKnbLedger(acc.id, vnDate, { vaFunneledVac: vq, vaFunneledTtch: tq });
+                this._log(acc.id, `🔓 [VA Loot] ${acc.username} → ${mainName}: đã tách khóa & gửi ${vq} Rương VA + ${tq} Hồn`, 'success');
+              }
+            } finally {
+              rt.transferInProgress = false;
+            }
+          }
+        }
+      } catch (err) {
+        this._log(acc.id, `⚠️ [VA Loot] Lỗi tách khóa/gom: ${err.message}`, 'warn');
+      }
+    }
+    if (mainAcc && (sentVac > 0 || sentTtch > 0)) {
+      await new Promise((r) => setTimeout(r, 1200));
+      await this.claimAllOnMains().catch(() => {});
+    }
+    this._log(null, `🔓 [VA Loot] Đã tách khóa ${unlocked} chồng · gom về Main ${sentVac} Rương + ${sentTtch} Thiên Tứ Chi Hồn.`);
+    return { ok: true, unlocked, sentVac, sentTtch };
   }
 
   _maybeTriggerVuotAiSchedule(vnClock) {

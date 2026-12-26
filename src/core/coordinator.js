@@ -1781,6 +1781,17 @@ export class Coordinator extends EventEmitter {
       return;
     }
 
+    if (tel.towerDailyCapped === true) {
+      const capCnt = Math.max(500, Math.floor(Number(tel.towerDailyCapCount) || 500));
+      if (acc?.dailyProgress?.towerServerCappedDate !== vnDate || (acc?.dailyProgress?.towerServerCapCount || 0) < capCnt) {
+        this.store.updateAccountTowerMetrics(accountId, {
+          serverCappedDate: vnDate,
+          serverCapCount: capCnt,
+          nowMs: now
+        });
+      }
+    }
+
     const deltaFromStart = (rawAbs > 0 && rt.towerStartFloorToday >= 0)
       ? Math.max(0, rawAbs - rt.towerStartFloorToday)
       : 0;
@@ -2470,9 +2481,12 @@ export class Coordinator extends EventEmitter {
     } else if (acc?.dailyProgress?.towerFloorDate === vnDate && Number(acc.dailyProgress.towerStartFloorToday) > 0) {
       startFloor = Math.floor(Number(acc.dailyProgress.towerStartFloorToday));
     }
+    const srvCappedToday = acc?.dailyProgress?.towerServerCappedDate === vnDate;
+    const srvCapCount = srvCappedToday ? Math.max(500, Number(acc?.dailyProgress?.towerServerCapCount) || 500) : 0;
     return {
       ...(acc?.autoConfig || {}),
       ...(startFloor > 0 ? { _towerStartFloorToday: startFloor, _towerFloorDate: vnDate } : {}),
+      ...(srvCappedToday ? { _towerServerCappedDate: vnDate, _towerServerCapCount: srvCapCount } : {}),
       ...extra
     };
   }

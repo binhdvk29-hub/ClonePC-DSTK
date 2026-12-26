@@ -1488,10 +1488,11 @@ test('v1.0.35 Vuot Ai store defaults, history cap, patcher hooks, preflight & UI
         enemies: [{ x: 650, y: 500, dead: false }],
         P: {
           life: 1000, leech: 5,
-          basic: { id: 'basic', dps: 100, targets: 1, wpn: true },
+          basic: { id: 'basic', dps: 100, targets: 1, wpn: true, rad: 90, melee: true },
+          main: { id: 365, dps: 9999, targets: 6, around: true, rad: 470, melee: false, parts: { light: 1 } },
           actives: [
-            { id: 365, dps: 9999, targets: 6, around: true, parts: { light: 1 } },
-            { id: 155, dps: 500, targets: 1, wpn: true, parts: { phys: 1 } }
+            { id: 365, dps: 9999, targets: 6, around: true, rad: 470, melee: false, parts: { light: 1 } },
+            { id: 155, dps: 500, targets: 1, wpn: true, rad: 480, melee: false, parts: { phys: 1 } }
           ]
         }
       },
@@ -1531,10 +1532,13 @@ test('v1.0.35 Vuot Ai store defaults, history cap, patcher hooks, preflight & UI
     assert.equal(nd.l.__vlmVaState.vaHold, false, 'must NOT trigger vaHold at 60% HP');
     assert.ok(nd.l.atkT === 0, 'must NOT freeze at 60% HP while potion is on CD');
 
-    // Critical HP (<45%) must hold attack safely
+    // Moderate HP (40%) must NOT freeze attack; critical HP (25% < 32%) must hold safely (capped at 1.5s)
     nd.l.life = 400;
     vm.runInContext('__vlmVuotAiCombatStep(0.05);', nd.ctx);
-    assert.ok(nd.l.atkT >= 0.25, 'must hold attack while critically low below 48% HP');
+    assert.equal(nd.l.__vlmVaState.vaHold, false, 'must NOT freeze at 40% HP');
+    nd.l.life = 250;
+    vm.runInContext('__vlmVuotAiCombatStep(0.05);', nd.ctx);
+    assert.ok(nd.l.atkT >= 0.20, 'must hold attack while critically low below 32% HP');
 
     // Case 3: Advance to stage 28 -> restores rot, main, mainLock, and auraOff[69]
     nd.ctx.worldBossNativeClient = { battle: () => ({ worldBoss: { eventId: 'vuotai-r1', stage: 28, mode: 'normal' } }) };

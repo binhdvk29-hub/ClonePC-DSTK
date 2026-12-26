@@ -658,6 +658,8 @@ export function normalizeAccount(raw = {}, existing = null) {
         ? Math.floor(Number(raw.dailyProgress?.towerStartFloorToday ?? existing?.dailyProgress?.towerStartFloorToday))
         : -1,
       towerAbsFloor: Math.max(0, Math.floor(Number(raw.dailyProgress?.towerAbsFloor ?? existing?.dailyProgress?.towerAbsFloor ?? 0) || 0)),
+      towerServerCappedDate: String(raw.dailyProgress?.towerServerCappedDate ?? existing?.dailyProgress?.towerServerCappedDate ?? ''),
+      towerServerCapCount: Math.max(0, Math.floor(Number(raw.dailyProgress?.towerServerCapCount ?? existing?.dailyProgress?.towerServerCapCount ?? 0) || 0)),
       lastUyThacAt: Math.max(0, Number(raw.dailyProgress?.lastUyThacAt ?? existing?.dailyProgress?.lastUyThacAt ?? 0) || 0),
       bossAvgSec: Math.max(0, Number(raw.dailyProgress?.bossAvgSec ?? existing?.dailyProgress?.bossAvgSec ?? 0) || 0),
       bossLastSec: Math.max(0, Number(raw.dailyProgress?.bossLastSec ?? existing?.dailyProgress?.bossLastSec ?? 0) || 0),
@@ -1457,6 +1459,8 @@ export class ConfigStore {
         towerFloorDate: '',
         towerStartFloorToday: -1,
         towerAbsFloor: 0,
+        towerServerCappedDate: '',
+        towerServerCapCount: 0,
         lastUyThacAt: 0,
         bossHkSlotsDone: [],
         bossHkKillsDate: '',
@@ -1566,7 +1570,7 @@ export class ConfigStore {
     return true;
   }
 
-  updateAccountTowerMetrics(accId, { speedFpm = null, speedDate = '', floorToday = null, absFloor = null, startFloorToday = null, floorDate = '', nowMs = Date.now() } = {}) {
+  updateAccountTowerMetrics(accId, { speedFpm = null, speedDate = '', floorToday = null, absFloor = null, startFloorToday = null, floorDate = '', serverCappedDate = '', serverCapCount = null, nowMs = Date.now() } = {}) {
     const acc = this.getAccount(accId);
     if (!acc) return false;
     const dp = this._ensureDailyProgress(acc);
@@ -1616,6 +1620,17 @@ export class ConfigStore {
       const nextAbs = Math.floor(absFloor);
       if (nextAbs !== dp.towerAbsFloor) {
         dp.towerAbsFloor = nextAbs;
+        changed = true;
+      }
+    }
+    if (serverCappedDate && dp.towerServerCappedDate !== String(serverCappedDate)) {
+      dp.towerServerCappedDate = String(serverCappedDate);
+      changed = true;
+    }
+    if (typeof serverCapCount === 'number' && Number.isFinite(serverCapCount) && serverCapCount > 0) {
+      const nextCapCnt = Math.floor(serverCapCount);
+      if (nextCapCnt !== dp.towerServerCapCount) {
+        dp.towerServerCapCount = nextCapCnt;
         changed = true;
       }
     }

@@ -228,7 +228,7 @@ export function createAppUpdater({
   const currentMeta = readJsonSafe(path.join(absProjectRoot, 'build-meta.json'));
   const parentExe = fs.existsSync(path.join(path.dirname(absProjectRoot), 'DSTKClone.exe')) ? path.join(path.dirname(absProjectRoot), 'DSTKClone.exe') : path.join(path.dirname(absProjectRoot), 'ClonePC.exe');
   const isPortable = path.basename(absProjectRoot).toLowerCase() === 'app' && fs.existsSync(parentExe);
-  const portableRoot = isPortable ? path.dirname(absProjectRoot) : path.join(absProjectRoot, 'dist', 'ClonePC');
+  const portableRoot = isPortable ? path.dirname(absProjectRoot) : path.join(absProjectRoot, 'dist', 'DSTKClone');
 
   const repo = String(githubRepo || currentMeta?.githubRepo || DEFAULT_GITHUB_REPO).trim() || DEFAULT_GITHUB_REPO;
   const branch = String(githubBranch || currentMeta?.githubBranch || DEFAULT_GITHUB_BRANCH).trim() || DEFAULT_GITHUB_BRANCH;
@@ -236,6 +236,12 @@ export function createAppUpdater({
   const candidateSource = currentMeta?.sourceDir && fs.existsSync(currentMeta.sourceDir)
     ? path.resolve(currentMeta.sourceDir)
     : (fs.existsSync(path.join(absProjectRoot, 'build', 'build-app.mjs')) ? absProjectRoot : '');
+  const sourceDistDir = candidateSource ? path.join(candidateSource, 'dist', 'DSTKClone') : '';
+  const isStandaloneOutsideRepo = Boolean(
+    isPortable &&
+    sourceDistDir &&
+    path.resolve(portableRoot).toLowerCase() !== path.resolve(sourceDistDir).toLowerCase()
+  );
 
   let ghCache = null;
 
@@ -592,7 +598,9 @@ export function createAppUpdater({
     const hasStagedUpdate = stagedFilesOk && isStagedNewer;
 
     const canBuildFromSource = Boolean(
-      candidateSource && fs.existsSync(path.join(candidateSource, 'build', 'build-app.mjs'))
+      !isStandaloneOutsideRepo &&
+      candidateSource &&
+      fs.existsSync(path.join(candidateSource, 'build', 'build-app.mjs'))
     );
 
     let hasSourceChanges = false;
@@ -668,6 +676,15 @@ export function createAppUpdater({
         [path.join(status.sourceDir, 'build', 'build-app.mjs'), '--stage', '--no-shortcut'],
         { cwd: status.sourceDir, encoding: 'utf8' }
       );
+      const repoStagedDir = path.join(status.sourceDir, 'dist', 'DSTKClone', '.update');
+      const targetUpdateDir = path.join(portableRoot, '.update');
+      if (
+        path.resolve(repoStagedDir).toLowerCase() !== path.resolve(targetUpdateDir).toLowerCase() &&
+        fs.existsSync(path.join(repoStagedDir, 'app', 'src', 'main.js'))
+      ) {
+        fs.rmSync(targetUpdateDir, { recursive: true, force: true });
+        fs.cpSync(repoStagedDir, targetUpdateDir, { recursive: true });
+      }
     } else if (!status.hasStagedUpdate) {
       const gh = await checkGithubUpdate({ force: true });
       if (gh.hasGithubUpdate) {

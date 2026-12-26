@@ -410,6 +410,72 @@ test('createAppUpdater detects staged update in portable .update folder', () => 
   }
 });
 
+test('createAppUpdater disables local rebuild for standalone app outside sourceDir/dist/DSTKClone', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clone-pc-upd-outside-'));
+  try {
+    const repoDir = path.join(dir, 'repo');
+    fs.mkdirSync(path.join(repoDir, 'build'), { recursive: true });
+    fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, 'build', 'build-app.mjs'), '// build');
+    fs.writeFileSync(path.join(repoDir, 'src', 'main.js'), '// newer source');
+
+    // 1. Standalone app OUTSIDE repoDir/dist/DSTKClone with leftover sourceDir
+    const standaloneApp = path.join(dir, 'Standalone', 'DSTKClone', 'app');
+    fs.mkdirSync(standaloneApp, { recursive: true });
+    fs.writeFileSync(path.join(path.dirname(standaloneApp), 'DSTKClone.exe'), 'exe');
+    fs.writeFileSync(path.join(standaloneApp, 'build-meta.json'), JSON.stringify({
+      version: '1.0.52',
+      releaseTag: 'v1.0.52',
+      buildId: '20261226-215513',
+      builtAt: '2020-01-01T00:00:00.000Z',
+      sourceDir: repoDir
+    }));
+
+    const mockFetch = async (url) => {
+      if (String(url).includes('/releases/latest')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            tag_name: 'v1.0.55',
+            name: 'ĐSTK Clone v1.0.55',
+            published_at: '2026-12-27T00:00:00.000Z',
+            assets: [{ name: 'ClonePC-Update.zip', browser_download_url: 'https://example.com/ClonePC-Update.zip' }]
+          })
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+
+    const standaloneUpdater = createAppUpdater({ projectRoot: standaloneApp, onShutdown: () => {}, fetchImpl: mockFetch });
+    const stOutside = await standaloneUpdater.getStatusAsync({ forceRemote: true });
+    assert.equal(stOutside.isPortable, true);
+    assert.equal(stOutside.canBuildFromSource, false);
+    assert.equal(stOutside.hasSourceChanges, false);
+    assert.equal(stOutside.hasGithubUpdate, true);
+    assert.equal(stOutside.githubTargetId, 'v1.0.55');
+
+    // 2. Portable app INSIDE repoDir/dist/DSTKClone keeps local rebuild enabled
+    const repoDistApp = path.join(repoDir, 'dist', 'DSTKClone', 'app');
+    fs.mkdirSync(repoDistApp, { recursive: true });
+    fs.writeFileSync(path.join(path.dirname(repoDistApp), 'DSTKClone.exe'), 'exe');
+    fs.writeFileSync(path.join(repoDistApp, 'build-meta.json'), JSON.stringify({
+      version: '1.0.54',
+      releaseTag: 'v1.0.54',
+      buildId: '20261226-220000',
+      builtAt: '2020-01-01T00:00:00.000Z',
+      sourceDir: repoDir
+    }));
+
+    const devUpdater = createAppUpdater({ projectRoot: repoDistApp, onShutdown: () => {}, fetchImpl: mockFetch });
+    const stInside = devUpdater.getStatus();
+    assert.equal(stInside.isPortable, true);
+    assert.equal(stInside.canBuildFromSource, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 
 test('Coordinator.startAccount deduplicates concurrent staggered starts and stopAll aborts queued launches', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clone-pc-dedup-'));

@@ -1,0 +1,217 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import fs from 'node:fs';
+import { aggregateHkmpShards, planHkmpPackBatches } from '../src/core/coordinator.js';
+
+function loadExtrasBridge(ctxOverrides = {}) {
+  const src = fs.readFileSync(new URL('../src/inject/game-patcher.js', import.meta.url), 'utf8');
+  const start = src.indexOf('window.__VLM_EXTRAS__ = {');
+  assert.ok(start > 0, 'window.__VLM_EXTRAS__ block must exist');
+  const end = src.indexOf('window.__VLM_REWARDS__ = {', start);
+  assert.ok(end > start, 'window.__VLM_REWARDS__ marker must exist');
+  const snippet = src.slice(start, end);
+  const windowObj = {
+    localGameAuth: null,
+    localGameStorage: { frozen: false },
+    ...ctxOverrides.window
+  };
+  const sandbox = {
+    window: windowObj,
+    console,
+    setTimeout,
+    clearTimeout,
+    Date,
+    Math,
+    JSON,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    encodeURIComponent,
+    localRewardBusy: false,
+    localRewardPending: () => false,
+    INV_MAX: 60,
+    I: { wd: { n: 'Võ Đang' }, tm: { n: 'Đường Môn' } },
+    NA: { 'Chân Vũ Thất Tiệt': 6, 'Băng Hàn Đơn Chỉ': 4 },
+    hkFactionName: (name) => (name === 'Chân Vũ Thất Tiệt' ? 'Võ Đang' : 'Đường Môn'),
+    shardRefused: () => '',
+    shardExchangeAccount: null,
+    ...ctxOverrides
+  };
+  sandbox.window = windowObj;
+  vm.createContext(sandbox);
+  vm.runInContext(snippet, sandbox);
+  return sandbox.window.__VLM_EXTRAS__;
+}
+
+test('aggregateHkmpShards builds Main summary (craftable first) and clone pending breakdown', () => {
+  const report = aggregateHkmpShards([
+    {
+      accountId: 'main1',
+      username: 'main',
+      charName: 'ChuAcc',
+      role: 'MAIN',
+      online: true,
+      faction: 'Võ Đang',
+      shards: [
+        { name: 'Chân Vũ Thất Tiệt', faction: 'Võ Đang', cost: 6, count: 4 },
+        { name: 'Băng Hàn Đơn Chỉ', faction: 'Đường Môn', cost: 4, count: 4 }
+      ],
+      packed: [{ uid: 'p1', name: 'Chân Vũ Thất Tiệt', faction: 'Võ Đang', cost: 6, count: 1 }],
+      freeSlots: 10,
+      invUsed: 50,
+      invMax: 60,
+      packRefused: ''
+    },
+    {
+      accountId: 'c1',
+      username: 'clone1',
+      charName: 'Phu1',
+      role: 'CLONE',
+      online: true,
+      faction: 'Võ Đang',
+      shards: [{ name: 'Chân Vũ Thất Tiệt', faction: 'Võ Đang', cost: 6, count: 2 }],
+      packed: [],
+      freeSlots: 5,
+      invUsed: 55,
+      invMax: 60,
+      packRefused: ''
+    },
+    {
+      accountId: 'c2',
+      username: 'clone2',
+      charName: 'Phu2',
+      role: 'CLONE',
+      online: false,
+      faction: 'Cái Bang',
+      shards: [{ name: 'Ignored Offline', faction: 'Cái Bang', cost: 4, count: 9 }],
+      packed: [],
+      freeSlots: 0,
+      invUsed: 0,
+      invMax: 60,
+      packRefused: ''
+    }
+  ], { now: 123456 });
+
+  assert.equal(report.ok, true);
+  assert.equal(report.scannedAt, 123456);
+  assert.equal(report.mainAccount.charName, 'ChuAcc');
+  assert.equal(report.totals.onlineCount, 2);
+  assert.equal(report.totals.totalCount, 3);
+  assert.equal(report.totals.mainShardsTotal, 9);
+  assert.equal(report.totals.mainCraftableCount, 1);
+  assert.equal(report.totals.cloneShardsTotal, 2);
+  assert.equal(report.totals.combinedCraftableCount, 2);
+
+  // Craftable item sorts first on Main
+  assert.equal(report.mainShards[0].name, 'Băng Hàn Đơn Chỉ');
+  assert.equal(report.mainShards[0].craftable, true);
+  assert.equal(report.mainShards[1].name, 'Chân Vũ Thất Tiệt');
+  assert.equal(report.mainShards[1].rawCount, 4);
+  assert.equal(report.mainShards[1].packedCount, 1);
+  assert.equal(report.mainShards[1].totalCount, 5);
+  assert.equal(report.mainShards[1].cloneCount, 2);
+  assert.equal(report.mainShards[1].combinedTotal, 7);
+  assert.equal(report.mainShards[1].combinedCraftable, true);
+});
+
+test('planHkmpPackBatches splits >999 stacks, frees slots via pre-send, and guards full bags', () => {
+  const normal = planHkmpPackBatches({
+    shards: [
+      { name: 'A', count: 1200 },
+      { name: 'B', count: 5 },
+      { name: 'C', count: 3 }
+    ],
+    existingPacked: [{ uid: 'u1', name: 'X', count: 2 }],
+    freeSlots: 3,
+    reserveSlots: 2,
+    maxItemsPerMail: 20
+  });
+  assert.equal(normal.blocked, false);
+  assert.equal(normal.preSendMailBatches.length, 1);
+  // freeAfterPreSend = 3 + 1 = 4, reserve 2 => batch size 2
+  assert.equal(normal.packBatches.length, 2);
+  assert.deepEqual(normal.packBatches[0], [{ name: 'A', count: 999 }, { name: 'A', count: 201 }]);
+  assert.deepEqual(normal.packBatches[1], [{ name: 'B', count: 5 }, { name: 'C', count: 3 }]);
+
+  const tight = planHkmpPackBatches({
+    shards: [{ name: 'A', count: 2 }, { name: 'B', count: 3 }],
+    existingPacked: [],
+    freeSlots: 1,
+    reserveSlots: 2
+  });
+  assert.equal(tight.blocked, false);
+  assert.equal(tight.packBatches.length, 2);
+
+  const blocked = planHkmpPackBatches({
+    shards: [{ name: 'A', count: 2 }],
+    existingPacked: [],
+    freeSlots: 0,
+    reserveSlots: 2
+  });
+  assert.equal(blocked.blocked, true);
+  assert.equal(blocked.reason, 'bag_full');
+});
+
+test('__VLM_EXTRAS__ HKMP bridge snapshots, packs via localEquipmentCommand, respects refusal, and unpacks', async () => {
+  const shardBag = { 'Chân Vũ Thất Tiệt': 5, 'Băng Hàn Đơn Chỉ': 2 };
+  const calls = [];
+  const o = { name: 'TestMain', fac: 'wd', uid: 100, inv: [] };
+  const extras = loadExtrasBridge({
+    o,
+    m0: 0,
+    N: (k, name) => (k === 'shard' ? (shardBag[name] || 0) : 0),
+    U: (k, name, d) => { if (k === 'shard') shardBag[name] = (shardBag[name] || 0) + d; },
+    m9: (name, cnt) => {
+      shardBag[name] -= cnt;
+      o.inv.push({ uid: o.uid++, d: 99, pack: { k: 'shard', n: name, c: cnt } });
+      return { ok: true, msg: 'ok' };
+    },
+    w9: (it) => {
+      const idx = o.inv.indexOf(it);
+      if (idx < 0) return { ok: false, msg: 'missing' };
+      o.inv.splice(idx, 1);
+      shardBag[it.pack.n] = (shardBag[it.pack.n] || 0) + it.pack.c;
+      return { ok: true, msg: 'ok' };
+    },
+    localEquipmentCommand: async (op, args, standalone) => {
+      calls.push([op, args]);
+      return standalone();
+    }
+  });
+
+  const snap = await extras.getHkmpShardSnapshot();
+  assert.equal(snap.ok, true);
+  assert.equal(snap.shards.length, 2);
+  assert.equal(snap.freeSlots, 60);
+
+  const packRes = await extras.packHkmpShards([{ name: 'Chân Vũ Thất Tiệt', count: 5 }]);
+  assert.equal(packRes.ok, true);
+  assert.equal(packRes.uids.length, 1);
+  assert.equal(shardBag['Chân Vũ Thất Tiệt'], 0);
+  assert.equal(calls[0][0], 'pack-shards');
+
+  const unpackRes = await extras.unpackHkmpShards();
+  assert.equal(unpackRes.ok, true);
+  assert.equal(unpackRes.unpackedPacks, 1);
+  assert.equal(unpackRes.unpackedShards, 5);
+  assert.equal(shardBag['Chân Vũ Thất Tiệt'], 5);
+  assert.equal(calls[1][0], 'open-shards');
+
+  // Refusal check
+  const refusedExtras = loadExtrasBridge({
+    o: { name: 'RefusedAcc', fac: 'wd', uid: 1, inv: [] },
+    m0: 0,
+    N: () => 3,
+    m9: () => ({ ok: true }),
+    w9: () => ({ ok: true }),
+    shardRefused: (op) => (op === 'pack-shards' ? 'Cần xác thực tài khoản' : '')
+  });
+  const refPack = await refusedExtras.packHkmpShards([{ name: 'Chân Vũ Thất Tiệt', count: 3 }]);
+  assert.equal(refPack.ok, false);
+  assert.equal(refPack.refused, true);
+  assert.equal(refPack.error, 'Cần xác thực tài khoản');
+});

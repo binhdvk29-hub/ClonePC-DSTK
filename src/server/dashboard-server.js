@@ -371,6 +371,21 @@ export function createDashboardServer({ store, coordinator, shutdownToken = '', 
         broadcast('state', coordinator.getDashboardSnapshot());
         return sendJson(res, 200, r);
       }
+      if (m === 'POST' && p === '/api/hkmp-shards/scan') {
+        const r = await coordinator.scanHkmpShards();
+        broadcast('state', coordinator.getDashboardSnapshot());
+        return sendJson(res, 200, r);
+      }
+      if (m === 'POST' && p === '/api/hkmp-shards/send') {
+        const r = await coordinator.runHkmpShardTransfer();
+        broadcast('state', coordinator.getDashboardSnapshot());
+        return sendJson(res, r.ok ? 200 : 400, r);
+      }
+      if (m === 'POST' && p === '/api/hkmp-shards/unpack') {
+        const r = await coordinator.unpackMainHkmpShards();
+        broadcast('state', coordinator.getDashboardSnapshot());
+        return sendJson(res, r.ok ? 200 : 400, r);
+      }
       if (m === 'POST' && p === '/api/vuotai/refresh') {
         const vuotAi = await coordinator.refreshVuotAiState();
         broadcast('state', coordinator.getDashboardSnapshot());

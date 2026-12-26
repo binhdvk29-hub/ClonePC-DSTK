@@ -147,6 +147,8 @@ export function defaultAutoConfig(role = 'CLONE') {
     towerKiteMode: 'auto',
     towerAntiStuck: true,
     towerStuckCooldownMin: 10,
+    towerDailyLimit: 500,
+    towerAfterLimitMode: 'farm',
     targetPriority: 'near',
     antiLagCorner: true,
     antiLagDelaySec: 12,
@@ -243,6 +245,8 @@ export function compactFarmPreset() {
     towerKiteMode: 'auto',
     towerAntiStuck: true,
     towerStuckCooldownMin: 10,
+    towerDailyLimit: 500,
+    towerAfterLimitMode: 'farm',
     targetPriority: 'near',
     antiLagCorner: true,
     antiLagDelaySec: 12,
@@ -533,6 +537,10 @@ export function normalizeAccount(raw = {}, existing = null) {
   mergedAuto.farmBenchmark = Boolean(mergedAuto.farmBenchmark);
   mergedAuto.towerAntiStuck = mergedAuto.towerAntiStuck !== false;
   mergedAuto.towerStuckCooldownMin = Math.max(2, Math.min(180, Math.floor(Number(mergedAuto.towerStuckCooldownMin) || 10)));
+  mergedAuto.towerDailyLimit = mergedAuto.towerDailyLimit === undefined
+    ? 500
+    : Math.max(0, Math.min(50000, Math.floor(Number(mergedAuto.towerDailyLimit) || 0)));
+  mergedAuto.towerAfterLimitMode = mergedAuto.towerAfterLimitMode === 'keep' ? 'keep' : 'farm';
   mergedAuto.evChristmasShopItems = Array.isArray(mergedAuto.evChristmasShopItems)
     ? [...new Set(mergedAuto.evChristmasShopItems.map((x) => String(x || '').trim()).filter(Boolean))]
     : [];

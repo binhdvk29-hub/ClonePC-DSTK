@@ -28,11 +28,18 @@ test('Vuot Ai accepts PAUSED_VISIBLE as online in preflight and exposes join-cod
     assert.equal(pf.ok, true, JSON.stringify(pf.issues));
 
     const gp = fs.readFileSync(path.resolve('src/inject/game-patcher.js'), 'utf8');
+    const ap = fs.readFileSync(path.resolve('src/inject/autopilot-template.js'), 'utf8');
     const srv = fs.readFileSync(path.resolve('src/server/dashboard-server.js'), 'utf8');
     const ui = fs.readFileSync(path.resolve('src/ui/app.js'), 'utf8');
     assert.ok(gp.includes('nc(true)') && gp.includes('inTown:'));
-    assert.ok(srv.includes("'/api/vuotai/join-code'"));
-    assert.ok(ui.includes('vaBtnJoinCode') && ui.includes('👁 XEM'));
+    assert.ok(gp.includes('__VLM_VA_HOLD_UNTIL__') && gp.includes('fanAngles'));
+    assert.ok(gp.includes('<= 0.35') && gp.includes('hpRatio < 0.65'));
+    assert.ok(gp.includes('st.bestSingleReflect') && !gp.includes('o.main = st.origMain; }'));
+    assert.ok(ap.includes('live.vaPreparing') && ap.includes('vlm_tower_daily_v1'));
+    assert.ok(srv.includes("'/api/vuotai/join-code'") && srv.includes("'/api/vuotai/prepare'") && srv.includes("'/api/vuotai/begin'"));
+    assert.ok(ui.includes('vaBtnJoinCode') && ui.includes('vaBtnPrepareFree') && ui.includes('vaBtnBegin') && ui.includes('aTowerDailyLimit'));
+    assert.equal(acc.autoConfig.towerDailyLimit, 500);
+    assert.equal(acc.autoConfig.towerAfterLimitMode, 'farm');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

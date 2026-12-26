@@ -382,6 +382,18 @@ export function createDashboardServer({ store, coordinator, shutdownToken = '', 
         broadcast('state', coordinator.getDashboardSnapshot());
         return sendJson(res, r.ok ? 200 : 400, r);
       }
+      if (m === 'POST' && p === '/api/vuotai/prepare') {
+        const body = await readBody(req);
+        const r = await coordinator.prepareVuotAiRoom({ pay: Boolean(body.pay), force: Boolean(body.force) });
+        broadcast('state', coordinator.getDashboardSnapshot());
+        return sendJson(res, r.ok ? 200 : 400, r);
+      }
+      if (m === 'POST' && p === '/api/vuotai/begin') {
+        const body = await readBody(req);
+        const r = await coordinator.beginVuotAiBattle({ force: Boolean(body.force) });
+        broadcast('state', coordinator.getDashboardSnapshot());
+        return sendJson(res, r.ok ? 200 : 400, r);
+      }
       if (m === 'POST' && p === '/api/vuotai/leave') {
         const r = await coordinator.leaveVuotAiRun();
         broadcast('state', coordinator.getDashboardSnapshot());

@@ -1505,7 +1505,7 @@ test('v1.0.35 Vuot Ai store defaults, history cap, patcher hooks, preflight & UI
     assert.equal(vd.o.potHp, 95);
     assert.ok(vd.targetRef.set && vd.targetRef.set.x < 500, 'follower must move behind leader relative to monsters');
 
-    // Case 2: Ngu Doc with [69] + poison AoE only -> turns off [69], forces "basic", holds atkT on potCd
+    // Case 2: Ngu Doc with [69] + poison AoE only -> turns off [69], forces "basic", does NOT freeze at 80% HP, holds atkT < 65% HP
     const nd = runVaVm({
       stage: 27, mode: 'reflect',
       room: { phase: 'active', stage: 27, mode: 'reflect', leader: true, members: [{ leader: true, name: 'Cay1' }] },
@@ -1523,7 +1523,12 @@ test('v1.0.35 Vuot Ai store defaults, history cap, patcher hooks, preflight & UI
     });
     assert.equal(nd.o.auraOff[69], true, 'must disable Vo Hinh Doc [69]');
     assert.equal(nd.o.main, 'basic', 'must fall back to basic when only poison AoE exists');
-    assert.ok(nd.l.atkT >= 0.35, 'must hold attack while potion is on CD below 90% HP');
+    assert.ok(nd.l.atkT === 0, 'must NOT freeze at 80% HP while potion is on CD');
+
+    // Low HP (<65%) must hold attack & kite safely
+    nd.l.life = 600;
+    vm.runInContext('__vlmVuotAiCombatStep(0.05);', nd.ctx);
+    assert.ok(nd.l.atkT >= 0.30, 'must hold attack while potion is on CD below 65% HP');
 
     // Case 3: Advance to stage 28 -> restores rot, main, mainLock, and auraOff[69]
     nd.ctx.worldBossNativeClient = { battle: () => ({ worldBoss: { eventId: 'vuotai-r1', stage: 28, mode: 'normal' } }) };
@@ -1533,10 +1538,10 @@ test('v1.0.35 Vuot Ai store defaults, history cap, patcher hooks, preflight & UI
     assert.equal(nd.o.rot, true, 'must restore o.rot on stage 28');
     assert.equal(nd.o.main, 353, 'must restore o.main on stage 28');
 
-    // Case 4 (v1.0.37): Stage 26 <=15% HP triggers early cutoff; Stage 27 pauses pet attack
+    // Case 4 (v1.0.44): Stage 26 <=35% HP triggers early cutoff; Stage 27 pauses pet attack
     const pre26 = runVaVm({
       stage: 26, mode: 'normal',
-      room: { phase: 'active', stage: 26, stageHp: 100, stageMaxHp: 1000, mode: 'normal', leader: true, members: [] },
+      room: { phase: 'active', stage: 26, stageHp: 300, stageMaxHp: 1000, mode: 'normal', leader: true, members: [] },
       v: { x: 400, y: 400 },
       o: { fac: 3, potHp: 50, rot: true, main: 353, mainLock: false, sk: { 69: 20 }, auraOff: { 69: false } },
       l: {
@@ -1545,9 +1550,9 @@ test('v1.0.35 Vuot Ai store defaults, history cap, patcher hooks, preflight & UI
         P: { life: 1000, leech: 1, basic: { id: 'basic', dps: 100, targets: 1, wpn: true }, actives: [{ id: 353, dps: 5000, targets: 5, parts: { poison: 1 } }] }
       }
     });
-    assert.equal(pre26.o.auraOff[69], true, 'stage 26 <=15% HP must pre-disable [69]');
-    assert.equal(pre26.o.rot, false, 'stage 26 <=15% HP must pre-lock o.rot=false');
-    assert.equal(pre26.o.main, 'basic', 'stage 26 <=15% HP must pre-switch to basic');
+    assert.equal(pre26.o.auraOff[69], true, 'stage 26 <=35% HP must pre-disable [69]');
+    assert.equal(pre26.o.rot, false, 'stage 26 <=35% HP must pre-lock o.rot=false');
+    assert.equal(pre26.o.main, 'basic', 'stage 26 <=35% HP must pre-switch to basic');
     pre26.ctx.worldBossNativeClient = { battle: () => ({ worldBoss: { eventId: 'vuotai-r1', stage: 27, mode: 'reflect' } }) };
     pre26.ctx.vuotAi = { room: () => ({ phase: 'active', stage: 27, mode: 'reflect', leader: true, members: [] }), mates: () => [] };
     vm.runInContext('__vlmVuotAiCombatStep(0.05);', pre26.ctx);

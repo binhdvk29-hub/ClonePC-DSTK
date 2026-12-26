@@ -194,6 +194,11 @@ export class Coordinator extends EventEmitter {
       leaderId: '',
       memberIds: [],
       lastRefreshAt: 0,
+      readyToStart: false,
+      readyCount: 0,
+      expectedCount: 0,
+      readyNotifiedCode: '',
+      stepText: '',
       snapshots: {},
       preflightIssues: [],
       startedAt: 0,
@@ -3961,6 +3966,27 @@ export class Coordinator extends EventEmitter {
         snapshots[id] = { ok: false, error: 'offline' };
       }
     }
+    let readyCount = 0;
+    for (const id of memberIds) {
+      const sn = snapshots[id];
+      if (sn?.ok && (sn.roomJoined || sn.phase === 'lobby' || sn.inVuotAi) && !sn.inTower && !sn.inDungeon) {
+        readyCount++;
+      }
+    }
+    const expectedCount = memberIds.length;
+    const nextCode = roomCode || (activePhase === 'idle' ? '' : this.vuotAiState.code);
+    const readyToStart = Boolean(activePhase === 'lobby' && expectedCount > 0 && readyCount >= expectedCount);
+    let nextStepText = this.vuotAiState.stepText || '';
+    let nextNotifiedCode = this.vuotAiState.readyNotifiedCode || '';
+    if (readyToStart && nextCode && nextNotifiedCode !== nextCode) {
+      nextNotifiedCode = nextCode;
+      nextStepText = `✅ ĐỦ ${readyCount}/${expectedCount} ACC SẴN SÀNG TRONG PHÒNG #${nextCode} — Bấm [⚔️ 2. Bắt đầu Vượt Ải] ngay!`;
+      this._log(leaderId || null, `🔔 [Vượt Ải] ĐỦ ${readyCount}/${expectedCount} ACC SẴN SÀNG trong phòng #${nextCode} — Sẵn sàng bấm Bắt đầu!`, 'success');
+    } else if (activePhase === 'lobby' && !readyToStart && nextCode) {
+      nextStepText = `⏳ Phòng #${nextCode}: ${readyCount}/${expectedCount} acc đã sẵn sàng trong phòng...`;
+    } else if (activePhase === 'active' && nextCode) {
+      nextStepText = `⚔️ Đang Vượt Ải · Ải ${maxStage}/29 (Phòng #${nextCode})`;
+    }
     const pf = this.checkVuotAiPreflight({ pay: false });
     this.vuotAiState = {
       ...this.vuotAiState,
@@ -3970,9 +3996,14 @@ export class Coordinator extends EventEmitter {
       preflightIssues: pf.issues,
       lastRefreshAt: Date.now(),
       phase: activePhase,
-      code: roomCode || (activePhase === 'idle' ? '' : this.vuotAiState.code),
+      code: nextCode,
       stage: activePhase === 'idle' ? 0 : maxStage,
-      mode: activeMode
+      mode: activeMode,
+      readyCount,
+      expectedCount,
+      readyToStart,
+      readyNotifiedCode: nextNotifiedCode,
+      stepText: nextStepText
     };
     this._emitState();
     return this.getVuotAiPublicState();
@@ -3980,7 +4011,8 @@ export class Coordinator extends EventEmitter {
 
   _startVuotAiMonitor() {
     if (this._vuotAiMonitorTimer) clearInterval(this._vuotAiMonitorTimer);
-    let sawActive = false;
+    let sawLobby = this.vuotAiState.phase === 'lobby';
+    let sawActive = this.vuotAiState.phase === 'active';
     let peakStage = 0;
     const startedAt = this.vuotAiState.startedAt || Date.now();
     this._vuotAiMonitorTimer = setInterval(async () => {
@@ -3991,18 +4023,39 @@ export class Coordinator extends EventEmitter {
           return;
         }
         const st = await this.refreshVuotAiState();
-        if (st.phase === 'active') {
+        if (st.phase === 'lobby') {
+          sawLobby = true;
+        } else if (st.phase === 'active') {
           sawActive = true;
           peakStage = Math.max(peakStage, Number(st.stage) || 0);
         }
+        // Phòng chờ tự giải tán (quá 3p) hoặc rời phòng ngoài App trước khi bắt đầu -> không ghi nhận lượt thua giả.
+        if (!sawActive && sawLobby && st.phase === 'idle') {
+          clearInterval(this._vuotAiMonitorTimer);
+          this._vuotAiMonitorTimer = null;
+          for (const id of (this.vuotAiState.memberIds || [])) {
+            await this._evalVuotAi(id, 'window.__VLM_VUOT_AI__ && window.__VLM_VUOT_AI__.clearHold && window.__VLM_VUOT_AI__.clearHold()');
+          }
+          this.vuotAiState.running = false;
+          this.vuotAiState.phase = 'idle';
+          this.vuotAiState.code = '';
+          this.vuotAiState.stage = 0;
+          this.vuotAiState.readyToStart = false;
+          this.vuotAiState.readyCount = 0;
+          this.vuotAiState.readyNotifiedCode = '';
+          this.vuotAiState.stepText = '';
+          this._log(null, 'ℹ️ Phòng chờ Vượt Ải đã đóng/giải tán trước khi bắt đầu — đã mở khóa AutoPilot.', 'info');
+          this._emitState();
+          return;
+        }
         const elapsedMs = Date.now() - startedAt;
-        if ((sawActive && st.phase === 'idle') || elapsedMs > 16 * 60_000) {
+        if ((sawActive && st.phase === 'idle') || elapsedMs > 18 * 60_000) {
           clearInterval(this._vuotAiMonitorTimer);
           this._vuotAiMonitorTimer = null;
           await this._finishVuotAiRun(peakStage);
         }
       } catch {}
-    }, 5000);
+    }, 3500);
   }
 
   async _finishVuotAiRun(peakStage) {
@@ -4020,6 +4073,13 @@ export class Coordinator extends EventEmitter {
     this.vuotAiState.completedAt = Date.now();
     this.vuotAiState.stage = 0;
     this.vuotAiState.code = '';
+    this.vuotAiState.readyToStart = false;
+    this.vuotAiState.readyCount = 0;
+    this.vuotAiState.readyNotifiedCode = '';
+    this.vuotAiState.stepText = '';
+    for (const id of (this.vuotAiState.memberIds || [])) {
+      await this._evalVuotAi(id, 'window.__VLM_VUOT_AI__ && window.__VLM_VUOT_AI__.clearHold && window.__VLM_VUOT_AI__.clearHold()');
+    }
     if (!cleared29 && cfg.paidRequireClear29 !== false) {
       this.store.updateSettings({ vuotAi: { ...cfg, paidBlockedTodayDate: vnDate } });
     }
@@ -4044,9 +4104,9 @@ export class Coordinator extends EventEmitter {
     this._emitState();
   }
 
-  async startVuotAiRun({ pay = false, force = false } = {}) {
-    if (this.vuotAiState.running) {
-      return { ok: false, error: 'Đang có lượt Vượt Ải đang chạy.' };
+  async prepareVuotAiRoom({ pay = false, force = false } = {}) {
+    if (this.vuotAiState.running && this.vuotAiState.phase === 'active') {
+      return { ok: false, error: 'Đang có lượt Vượt Ải đang chiến đấu.' };
     }
     const cfg = this._getVuotAiConfig();
     const pf = this.checkVuotAiPreflight({ pay });
@@ -4060,24 +4120,58 @@ export class Coordinator extends EventEmitter {
     if (!leaderId || memberIds.length === 0) {
       return { ok: false, error: 'Chưa cấu hình Đội trưởng/Thành viên Vượt Ải.' };
     }
-    this.vuotAiState.stepText = `1/4 Đang đưa ${memberIds.length} acc rời hoạt động cũ & về Biện Kinh...`;
+
+    this.vuotAiState.stepText = `1/3 Đang khóa AutoPilot & đưa ${memberIds.length} acc về Biện Kinh...`;
+    this.vuotAiState.readyToStart = false;
+    this.vuotAiState.readyCount = 0;
+    this.vuotAiState.expectedCount = memberIds.length;
+    this.vuotAiState.readyNotifiedCode = '';
     this._emitState();
-    for (const id of memberIds) {
-      await this._syncVuotAiCfg(this.workers.get(id), cfg);
-      await this._evalVuotAi(id, 'window.__VLM_VUOT_AI__ && window.__VLM_VUOT_AI__.leaveInstances()');
+
+    // Verify 0 members stuck in Tower/Dungeon BEFORE opening room so no run/Kim is ever wasted.
+    let stuckNames = [];
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      for (const id of memberIds) {
+        await this._syncVuotAiCfg(this.workers.get(id), cfg);
+        await this._evalVuotAi(id, 'window.__VLM_VUOT_AI__ && window.__VLM_VUOT_AI__.leaveInstances()');
+      }
+      await new Promise((r) => setTimeout(r, 1200));
+      stuckNames = [];
+      for (const id of memberIds) {
+        const sn = await this._evalVuotAi(id, 'window.__VLM_VUOT_AI__ ? window.__VLM_VUOT_AI__.getSnapshot() : { ok: false }');
+        if (sn?.inTower || sn?.inDungeon) {
+          const acc = this.store.getAccount(id);
+          stuckNames.push(acc?.charName || acc?.username || id);
+        }
+      }
+      if (stuckNames.length === 0) break;
     }
-    await new Promise((r) => setTimeout(r, 800));
-    this.vuotAiState.stepText = '2/4 Đội trưởng đang mở phòng riêng tư (mã 6 số)...';
+    if (stuckNames.length > 0) {
+      for (const id of memberIds) {
+        await this._evalVuotAi(id, 'window.__VLM_VUOT_AI__ && window.__VLM_VUOT_AI__.clearHold && window.__VLM_VUOT_AI__.clearHold()');
+      }
+      const errMsg = `Chưa mở phòng vì còn acc kẹt trong Tháp/PB: ${stuckNames.join(', ')}`;
+      this.vuotAiState.lastError = errMsg;
+      this.vuotAiState.stepText = '';
+      this._emitState();
+      return { ok: false, error: errMsg, stuck: stuckNames };
+    }
+
+    this.vuotAiState.stepText = '2/3 Đội trưởng đang mở phòng riêng tư (mã 6 số)...';
     this._emitState();
     const openRes = await this._evalVuotAi(leaderId, `window.__VLM_VUOT_AI__ ? window.__VLM_VUOT_AI__.openRoom(true, ${Boolean(pay)}) : { ok: false, error: "no_bridge" }`);
     const code = String(openRes?.data?.code || openRes?.data?.room?.code || openRes?.code || '').trim();
     if (!openRes?.ok || !code) {
+      for (const id of memberIds) {
+        await this._evalVuotAi(id, 'window.__VLM_VUOT_AI__ && window.__VLM_VUOT_AI__.clearHold && window.__VLM_VUOT_AI__.clearHold()');
+      }
       const errMsg = String(openRes?.error || openRes?.data?.error || 'Không mở được phòng Vượt Ải.');
       this.vuotAiState.lastError = errMsg;
       this.vuotAiState.stepText = '';
       this._emitState();
       return { ok: false, error: errMsg, detail: openRes };
     }
+
     const others = memberIds.filter((id) => id !== leaderId);
     this.vuotAiState = {
       ...this.vuotAiState,
@@ -4091,9 +4185,13 @@ export class Coordinator extends EventEmitter {
       memberIds,
       startedAt: Date.now(),
       lastError: '',
-      stepText: `3/4 Mã phòng ${code} — đang cho ${others.length} acc phụ tự điền mã vào phòng...`
+      readyToStart: false,
+      readyCount: 1,
+      expectedCount: memberIds.length,
+      readyNotifiedCode: '',
+      stepText: `3/3 Mã phòng ${code} — đang cho ${others.length} acc phụ tự điền mã vào phòng...`
     };
-    this._log(leaderId, `⛩️ Đã mở phòng Vượt Ải mã ${code} (${memberIds.length} thành viên, ${pay ? '100 Kim' : 'miễn phí'})`);
+    this._log(leaderId, `⛩️ Đã mở phòng chờ Vượt Ải mã ${code} (${memberIds.length} thành viên, ${pay ? '100 Kim' : 'miễn phí'})`);
     this._emitState();
 
     for (const id of others) {
@@ -4110,35 +4208,66 @@ export class Coordinator extends EventEmitter {
       }
     }
 
-    const deadline = Date.now() + 25_000;
-    while (Date.now() < deadline && others.length > 0) {
-      const snap = await this._evalVuotAi(leaderId, 'window.__VLM_VUOT_AI__ ? window.__VLM_VUOT_AI__.getSnapshot() : null');
-      const count = Array.isArray(snap?.members) ? snap.members.length : 0;
-      this.vuotAiState.stepText = `3/4 Đã vào phòng ${code}: ${count}/${memberIds.length} acc...`;
-      this._emitState();
-      if (count >= memberIds.length) break;
-      await new Promise((r) => setTimeout(r, 2000));
-    }
+    const st = await this.refreshVuotAiState();
+    this._startVuotAiMonitor();
+    return { ok: true, code, pay: Boolean(pay), memberIds, readyCount: st.readyCount, expectedCount: st.expectedCount, readyToStart: st.readyToStart };
+  }
 
-    this.vuotAiState.stepText = '4/4 Đội trưởng đang bấm Bắt đầu trận...';
+  async beginVuotAiBattle({ force = false } = {}) {
+    const st = await this.refreshVuotAiState();
+    if (st.phase !== 'lobby') {
+      return { ok: false, error: 'Chưa có phòng chờ Vượt Ải đang mở.' };
+    }
+    if (!force && !st.readyToStart) {
+      const errMsg = `Chưa đủ thành viên sẵn sàng trong phòng (${st.readyCount || 0}/${st.expectedCount || 0}).`;
+      this.vuotAiState.lastError = errMsg;
+      this._emitState();
+      return { ok: false, error: errMsg, readyCount: st.readyCount, expectedCount: st.expectedCount };
+    }
+    const leaderId = this.vuotAiState.leaderId || st.leaderId;
+    const memberIds = this.vuotAiState.memberIds || st.memberIds || [];
+    const code = this.vuotAiState.code || st.code;
+    this.vuotAiState.stepText = '⚔️ Đội trưởng đang bấm Bắt đầu trận...';
     this._emitState();
     const startRes = await this._evalVuotAi(leaderId, 'window.__VLM_VUOT_AI__ ? window.__VLM_VUOT_AI__.startRoom() : { ok: false }');
     if (!startRes?.ok) {
-      this.vuotAiState.running = false;
-      this.vuotAiState.phase = 'idle';
-      this.vuotAiState.stepText = '';
-      this.vuotAiState.lastError = String(startRes?.error || startRes?.data?.error || 'Không thể bắt đầu Vượt Ải.');
+      const errMsg = String(startRes?.error || startRes?.data?.error || 'Không thể bắt đầu Vượt Ải.');
+      this.vuotAiState.lastError = errMsg;
       this._emitState();
-      return { ok: false, error: this.vuotAiState.lastError, detail: startRes };
+      return { ok: false, error: errMsg, detail: startRes };
     }
     this.vuotAiState.phase = 'active';
+    this.vuotAiState.startedAt = Date.now();
+    this.vuotAiState.readyToStart = false;
     this.vuotAiState.stepText = `⚔️ Đang Vượt Ải (Mã phòng ${code})`;
     for (const id of memberIds) {
       await this._evalVuotAi(id, 'window.__VLM_VUOT_AI__ && window.__VLM_VUOT_AI__.refreshNative()');
     }
     this._startVuotAiMonitor();
     this._emitState();
-    return { ok: true, code, pay: Boolean(pay), memberIds };
+    return { ok: true, code, memberIds };
+  }
+
+  async startVuotAiRun({ pay = false, force = false } = {}) {
+    const prep = await this.prepareVuotAiRoom({ pay, force });
+    if (!prep?.ok) return prep;
+    const deadline = Date.now() + 35_000;
+    while (Date.now() < deadline) {
+      if (!this.vuotAiState.running) {
+        return { ok: false, error: 'Phòng chờ Vượt Ải đã bị hủy.' };
+      }
+      const st = await this.refreshVuotAiState();
+      if (st.readyToStart) {
+        return await this.beginVuotAiBattle({ force });
+      }
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    await this.leaveVuotAiRun();
+    const errMsg = 'Quá 35s vẫn chưa đủ 100% thành viên vào phòng — đã tự hủy phòng để hoàn lượt/Kim.';
+    this.vuotAiState.lastError = errMsg;
+    this._log(null, `⚠️ [Vượt Ải] ${errMsg}`, 'warn');
+    this._emitState();
+    return { ok: false, error: errMsg };
   }
 
   async joinVuotAiByCode({ code: rawCode = '', pay = false } = {}) {
@@ -4191,11 +4320,15 @@ export class Coordinator extends EventEmitter {
     const { memberIds } = this._getVuotAiTeam();
     for (const id of memberIds) {
       await this._evalVuotAi(id, 'window.__VLM_VUOT_AI__ && window.__VLM_VUOT_AI__.leaveRoom()');
+      await this._evalVuotAi(id, 'window.__VLM_VUOT_AI__ && window.__VLM_VUOT_AI__.clearHold && window.__VLM_VUOT_AI__.clearHold()');
     }
     this.vuotAiState.running = false;
     this.vuotAiState.phase = 'idle';
     this.vuotAiState.code = '';
     this.vuotAiState.stage = 0;
+    this.vuotAiState.readyToStart = false;
+    this.vuotAiState.readyCount = 0;
+    this.vuotAiState.readyNotifiedCode = '';
     this.vuotAiState.stepText = '';
     this._log(null, '⛩️ Đã rời/hủy phòng Vượt Ải cho toàn đội.');
     this._emitState();

@@ -411,25 +411,25 @@ export function createDashboardServer({ store, coordinator, shutdownToken = '', 
         return sendJson(res, 200, { ok: true, vuotAi });
       }
       if (m === 'POST' && p === '/api/vuotai/start') {
-        const body = await readBody(req);
+        const body = await readJsonBody(req).catch(() => ({}));
         const r = await coordinator.startVuotAiRun({ pay: Boolean(body.pay), force: Boolean(body.force) });
         broadcast('state', coordinator.getDashboardSnapshot());
         return sendJson(res, r.ok ? 200 : 400, r);
       }
       if (m === 'POST' && p === '/api/vuotai/prepare') {
-        const body = await readBody(req);
+        const body = await readJsonBody(req).catch(() => ({}));
         const r = await coordinator.prepareVuotAiRoom({ pay: Boolean(body.pay), force: Boolean(body.force) });
         broadcast('state', coordinator.getDashboardSnapshot());
         return sendJson(res, r.ok ? 200 : 400, r);
       }
       if (m === 'POST' && p === '/api/vuotai/begin') {
-        const body = await readBody(req);
+        const body = await readJsonBody(req).catch(() => ({}));
         const r = await coordinator.beginVuotAiBattle({ force: Boolean(body.force) });
         broadcast('state', coordinator.getDashboardSnapshot());
         return sendJson(res, r.ok ? 200 : 400, r);
       }
       if (m === 'POST' && p === '/api/vuotai/recall') {
-        const body = await readBody(req);
+        const body = await readJsonBody(req).catch(() => ({}));
         const r = await coordinator.recallMissingVuotAiMembers({ pay: body.pay });
         broadcast('state', coordinator.getDashboardSnapshot());
         return sendJson(res, r.ok ? 200 : 400, r);
@@ -440,7 +440,7 @@ export function createDashboardServer({ store, coordinator, shutdownToken = '', 
         return sendJson(res, 200, r);
       }
       if (m === 'POST' && p === '/api/vuotai/join-code') {
-        const body = await readBody(req);
+        const body = await readJsonBody(req).catch(() => ({}));
         const r = await coordinator.joinVuotAiByCode({ code: body.code, pay: Boolean(body.pay) });
         broadcast('state', coordinator.getDashboardSnapshot());
         return sendJson(res, r.ok ? 200 : 400, r);
@@ -451,7 +451,7 @@ export function createDashboardServer({ store, coordinator, shutdownToken = '', 
         return sendJson(res, 200, r);
       }
       if (m === 'POST' && p === '/api/vuotai/open-chests') {
-        const body = await readBody(req);
+        const body = await readJsonBody(req).catch(() => ({}));
         const r = await coordinator.openVuotAiChests(Number(body.count) || 1);
         broadcast('state', coordinator.getDashboardSnapshot());
         return sendJson(res, 200, r);

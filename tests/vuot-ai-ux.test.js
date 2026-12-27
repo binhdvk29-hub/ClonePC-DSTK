@@ -6,6 +6,7 @@ import path from 'node:path';
 
 import { ConfigStore } from '../src/config/store.js';
 import { Coordinator } from '../src/core/coordinator.js';
+import { createDashboardServer } from '../src/server/dashboard-server.js';
 
 test('Vuot Ai accepts PAUSED_VISIBLE as online in preflight and exposes join-code route + town gather', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dstk-va-ux-'));
@@ -124,6 +125,60 @@ test('refreshVuotAiState cross-checks server room.members and recallMissingVuotA
     assert.ok(log6.some((e) => e.includes('.leaveInstances(')) && log6.some((e) => e.includes('.joinRoom("123456"')));
     assert.equal(coord.vuotAiState.snapshots[accs[5].id].joinError, '');
   } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('All 6 POST /api/vuotai/* routes parse JSON body via readJsonBody (no readBody ReferenceError)', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dstk-va-http-'));
+  const calls = [];
+  const noop = () => {};
+  const fakeCoord = {
+    on: noop,
+    off: noop,
+    removeListener: noop,
+    getDashboardSnapshot: () => ({ ok: true }),
+    startVuotAiRun: async (arg) => { calls.push(['start', arg]); return { ok: true }; },
+    prepareVuotAiRoom: async (arg) => { calls.push(['prepare', arg]); return { ok: true, code: '123456' }; },
+    beginVuotAiBattle: async (arg) => { calls.push(['begin', arg]); return { ok: true }; },
+    recallMissingVuotAiMembers: async (arg) => { calls.push(['recall', arg]); return { ok: true }; },
+    joinVuotAiByCode: async (arg) => { calls.push(['join-code', arg]); return { ok: true }; },
+    openVuotAiChests: async (count) => { calls.push(['open-chests', count]); return { ok: true }; }
+  };
+  const srv = createDashboardServer({ store: new ConfigStore(dir), coordinator: fakeCoord });
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const { port } = srv.address();
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    const post = async (route, body) => {
+      const res = await fetch(base + route, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const json = await res.json();
+      assert.equal(res.status, 200, `${route} returned ${res.status}: ${JSON.stringify(json)}`);
+      assert.equal(json.ok, true);
+    };
+    await post('/api/vuotai/start', { pay: true, force: false });
+    await post('/api/vuotai/prepare', { pay: false, force: true });
+    await post('/api/vuotai/begin', { force: true });
+    await post('/api/vuotai/recall', { pay: false });
+    await post('/api/vuotai/join-code', { code: '654321', pay: true });
+    await post('/api/vuotai/open-chests', { count: 3 });
+
+    assert.deepEqual(calls, [
+      ['start', { pay: true, force: false }],
+      ['prepare', { pay: false, force: true }],
+      ['begin', { force: true }],
+      ['recall', { pay: false }],
+      ['join-code', { code: '654321', pay: true }],
+      ['open-chests', 3]
+    ]);
+  } finally {
+    srv.cleanup?.();
+    srv.closeAllConnections?.();
+    await new Promise((resolve) => srv.close(resolve));
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

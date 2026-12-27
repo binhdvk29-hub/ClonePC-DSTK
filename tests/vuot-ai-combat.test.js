@@ -430,3 +430,99 @@ test('Stage 27 picks grounded 1x/3x skill (never basic) and dismounts when l.mou
   assert.equal(h.ctx.l.mounted, false, 'must proactively dismount for grounded Stage 27 skill');
   assert.deepEqual(kaCalls, [[false, true]]);
 });
+
+test('Stage 27 JUST_RESTORED 15s guard blocks server snapshot overwrite back to 158/155 and fixes low origMain', () => {
+  const nkhn = { id: 368, n: 'Nhân Kiếm Hợp Nhất', req: 80, form: 1, nMis: 3, rad: 90, melee: true, dps: 500, wpn: true };
+  const s158 = { id: 158, n: 'Kiếm Phi Kinh Thiên', req: 30, form: 6, nMis: 1, rad: 400, melee: false, dps: 220, wpn: true };
+  const h = loadVaCombatHarness({
+    actives: [nkhn, s158],
+    o: { fac: 8, name: 'VDRestore', main: 158, mainLock: true, rot: false, sk: { 368: 20, 158: 10 } },
+    l: { life: 900 },
+    v: { x: 0, y: 0 },
+    Y: {},
+    room: { phase: 'active', stage: 27, mode: 'reflect', leader: true, members: [{ name: 'VDRestore', leader: true }] },
+    enemies: [{ x: 100, y: 0, dead: false }]
+  });
+  h.ctx.__vlmVuotAiCombatStep(0.05);
+  assert.equal(h.ctx.o.main, 158);
+  assert.equal(h.ctx.l.__vlmVaState.origMain, 368, 'must normalize low 158 origMain to high-tier 368');
+  // Exit VA -> restores 368 and sets JUST_RESTORED
+  h.ctx.vuotAi.room = () => null;
+  h.ctx.document.getElementById = () => null;
+  h.ctx.__vlmVuotAiCombatStep(0.05);
+  assert.equal(h.ctx.o.main, 368);
+  // Simulate server snapshot overwriting o.main back to 158 within 15s window
+  h.ctx.o.main = 158;
+  h.advanceMs(3000);
+  h.ctx.__vlmVuotAiCombatStep(0.05);
+  assert.equal(h.ctx.o.main, 368, 'JUST_RESTORED must re-apply 368');
+});
+
+test('__VLM_TOWN_RUNNER__ nests without ping-pong, exits Tower, waits townReady, and confirms return to Tower', async () => {
+  const gpSrc = fs.readFileSync(path.join(ROOT, 'src', 'inject', 'game-patcher.js'), 'utf8');
+  const gaStart = gpSrc.indexOf('window.__VLM_TOWN_RUNNER__ = {');
+  const gaEnd = gpSrc.indexOf('window.__VLM_EXTRAS__ = {');
+  const code = gpSrc.slice(gaStart, gaEnd);
+  const events = [];
+  const ctx = {
+    window: { __VLM_TOWER_DAILY_CAPPED__: false },
+    Date, Math, Number, String, Boolean, Array, Object, Set, JSON, Promise, setTimeout,
+    o: { mode: 'tower' },
+    l: { town: false, tower: true, tpCd: 0 },
+    rg: (m) => { events.push('rg:' + m); ctx.l.town = false; ctx.l.tower = (m === 'tower'); },
+    en: () => { events.push('en'); ctx.l.town = false; },
+    __vlmVuotAiMeta: () => ({ vaPreparing: false })
+  };
+  ctx.window.__VLM_GAME_ACTIONS__ = {
+    isTownOnlyActive: () => true,
+    isTownReady: () => ctx.l.town,
+    ensureInTownReady: async () => { events.push('goTown'); ctx.l.tower = false; ctx.l.town = true; return { ok: true, ready: true }; },
+    leaveTown: () => { events.push('leaveTown'); ctx.l.town = false; return { ok: true }; }
+  };
+  vm.createContext(ctx);
+  vm.runInContext(code, ctx);
+  await ctx.window.__VLM_TOWN_RUNNER__.run(async () => {
+    events.push('outer');
+    await ctx.window.__VLM_TOWN_RUNNER__.run(async () => {
+      events.push('inner');
+    });
+    assert.equal(ctx.l.town, true, 'inner run must NOT leave town early');
+  });
+  assert.deepEqual(events, ['goTown', 'outer', 'inner', 'rg:tower']);
+  assert.equal(ctx.l.town, false);
+  assert.equal(ctx.l.tower, true);
+});
+
+test('__VLM_EXTRAS__.claimAllMail claims unclaimed mails & buildMainClaimMailScript prefers live m0 slot', async () => {
+  const gpSrc = fs.readFileSync(path.join(ROOT, 'src', 'inject', 'game-patcher.js'), 'utf8');
+  const mStart = gpSrc.indexOf('  claimMail: async function (mailId) {');
+  const mEnd = gpSrc.indexOf('  sendMail: async function (payload) {');
+  const objCode = 'const extras = {\n' + gpSrc.slice(mStart, mEnd) + '};\nextras;';
+  const claimedIds = [];
+  const ctx = {
+    m0: 2,
+    localStorage: { getItem: () => '0' },
+    Date, Math, Number, String, Boolean, Array, Object, Set, JSON, encodeURIComponent,
+    localTradeApi: async (url) => {
+      assert.ok(url.includes('slot=2'), 'claimAllMail must prefer live m0 slot=2');
+      return { inbox: { messages: [{ id: 'm1', claimed: false }, { id: 'm2', claimed: true }, { id: 'm3' }] } };
+    }
+  };
+  vm.createContext(ctx);
+  const extras = vm.runInContext(objCode, ctx);
+  extras.runMailMutation = async (url) => {
+    claimedIds.push(url);
+    return url.includes('m3') ? { ok: false, error: 'bag_full' } : { ok: true };
+  };
+  extras.stashNewHorses = async () => ({ ok: true });
+  const res = await extras.claimAllMail();
+  assert.equal(res.claimed, 1);
+  assert.equal(res.failed, 1);
+  assert.deepEqual(Array.from(res.errors), ['bag_full']);
+  assert.equal(claimedIds.length, 2);
+
+  const tm = await import('../src/inject/transfer-mail-market.js');
+  const script = tm.buildMainClaimMailScript({ humanize: false, maxPerCall: 5 });
+  assert.ok(script.includes("typeof m0 === 'number' && m0 >= 0"));
+  assert.ok(script.includes('errors: errors'));
+});

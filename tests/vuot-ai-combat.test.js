@@ -238,3 +238,106 @@ test('evalTowerDailyLimit honors server 500-floor cap even after alternating re-
   assert.equal(r.reached, true);
   assert.equal(r.todayCount, 500);
 });
+
+test('Stage 27 live-character strategy: VĐK Lolololo picks 158 (3x) with high leech, drops to 155 <45%, blocks companion', () => {
+  const s155 = { id: 155, n: 'Thương Hải Minh Nguyệt', req: 10, form: 1, nMis: 1, rad: 480, melee: false, tot: 700, dps: 1000, rate: 1.4, wpn: true };
+  const s158 = { id: 158, n: 'Kiếm Phi Kinh Thiên', req: 30, form: 6, nMis: 1, rad: 400, melee: false, tot: 2100, dps: 3000, rate: 1.4, wpn: true };
+  const s368 = { id: 368, n: 'Nhân Kiếm Hợp Nhất', req: 80, form: 1, nMis: 3, rad: 90, melee: true, tot: 4000, dps: 6000, rate: 1.5, wpn: true, ev: true };
+  const h = loadVaCombatHarness({
+    actives: [s368, s158, s155],
+    o: { fac: 8, name: 'Lolololo', main: 368, mainLock: true, rot: false, sk: { 368: 20, 158: 12, 155: 1 } },
+    l: { life: 2273, maxLife: 2273, petPos: { t: 0 }, P: { life: 2273, leech: 14, lifeRecoveryPct: 0, actives: [s368, s158, s155], main: s368 } },
+    v: { x: 0, y: 0 },
+    Y: {},
+    room: { phase: 'active', stage: 27, mode: 'reflect', leader: true, members: [{ name: 'Lolololo', leader: true }] },
+    enemies: [{ x: 100, y: 0, dead: false }, { x: 140, y: 10, dead: false }]
+  });
+  h.ctx.__vlmVuotAiCombatStep(0.05);
+  assert.equal(h.ctx.o.main, 158, 'Lolololo with 14% leech & 2100 hit dmg must pick 158 (3x)');
+  assert.equal(h.ctx.window.__VLM_VA_BLOCK_COMPANION__, true);
+  assert.ok(h.ctx.l.petPos.t >= 0.8);
+  assert.equal(h.ctx.l.__vlmVaState.vaHold, false);
+
+  // Full lifesteal breakeven (>85%): HP at 25% must NOT freeze in vaHold!
+  h.ctx.l.life = Math.round(2273 * 0.25);
+  h.ctx.__vlmVuotAiCombatStep(0.05);
+  assert.equal(h.ctx.o.main, 155, 'HP <45% drops from 158 burst back to 155 safe');
+  assert.equal(h.ctx.window.__VLM_VA_BLOCK_COMPANION__, true);
+
+  // Stage 28 restores 368 & re-enables companion
+  h.ctx.vuotAi.room = () => ({ phase: 'active', stage: 28, mode: 'normal', leader: true, members: [{ name: 'Lolololo', leader: true }] });
+  h.ctx.__vlmVuotAiCombatStep(0.05);
+  assert.equal(h.ctx.o.main, 368);
+  assert.equal(h.ctx.window.__VLM_VA_BLOCK_COMPANION__, false);
+});
+
+test('Stage 27 VĐ Khí dynamically toggles 164 (<=6 mobs in 96px, HP>=90%, 360ms gap) <-> 153 (>=7 mobs or HP<85%)', () => {
+  const s153 = { id: 153, n: 'Nộ Lôi Chỉ', req: 10, form: 1, nMis: 1, rad: 400, melee: false, tot: 400, dps: 500, rate: 1.2 };
+  const s164 = { id: 164, n: 'Bác Cấp Nhi Phục', req: 30, form: 6, nMis: 1, rad: 470, melee: false, tot: 1200, dps: 1500, rate: 1.2, geo: { k: 'spot', r: 96 } };
+  const s365 = { id: 365, n: 'Thiên Địa Vô Cực', req: 80, form: 6, nMis: 1, rad: 470, melee: false, tot: 3000, dps: 5000, rate: 1.2, geo: { k: 'spot', r: 150 } };
+  const mobs4 = [0, 1, 2, 3].map((i) => ({ x: 100 + i * 10, y: 0, dead: false }));
+  const mobs8 = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => ({ x: 100 + i * 8, y: 0, dead: false }));
+  const h = loadVaCombatHarness({
+    actives: [s365, s164, s153],
+    o: { fac: 8, name: '3KEV30', main: 365, mainLock: true, rot: false, sk: { 365: 20, 164: 14, 153: 1 } },
+    l: { life: 2805, maxLife: 2805, tgtHitT: 0, atkT: 0, potCd: { life: 0 }, P: { life: 2805, leech: 0, actives: [s365, s164, s153], main: s365 } },
+    v: { x: 0, y: 0 },
+    Y: {},
+    room: { phase: 'active', stage: 27, mode: 'reflect', leader: true, members: [{ name: '3KEV30', leader: true }] },
+    enemies: mobs4
+  });
+
+  // 4 mobs in 96px + 100% HP -> picks 164 (3x) with 0.36s post-hit gap matching Cửu Chuyển 0.3s CD
+  h.ctx.__vlmVuotAiCombatStep(0.05);
+  assert.equal(h.ctx.o.main, 164);
+  h.ctx.l.tgtHitT = 1.0;
+  h.ctx.l.moveTo = null;
+  h.ctx.__vlmVuotAiCombatStep(0.05);
+  assert.ok(h.ctx.l.atkT >= 0.36, '164 gap must be >= 0.36s for Cửu Chuyển 0.3s CD');
+
+  // 8 mobs in 96px -> instantly switches back to 153 (1x)
+  h.ctx.l.enemies = mobs8;
+  h.ctx.__vlmVuotAiCombatStep(0.05);
+  assert.equal(h.ctx.o.main, 153);
+
+  // 4 mobs but HP 80% -> stays on 153 (1x)
+  h.ctx.l.enemies = mobs4;
+  h.ctx.l.life = Math.round(2805 * 0.80);
+  h.ctx.__vlmVuotAiCombatStep(0.05);
+  assert.equal(h.ctx.o.main, 153);
+});
+
+test('Stuck-skill self-heal restores 3KEV30 (153 Lv.1 -> 365) and Cay1 (basic + auraOff[69] -> 353 + on)', () => {
+  const s153 = { id: 153, req: 10, dps: 400 };
+  const s365 = { id: 365, req: 80, dps: 5000 };
+  const h1 = loadVaCombatHarness({
+    actives: [s365, s153],
+    o: { fac: 8, name: '3KEV30', main: 153, mainLock: false, rot: false, sk: { 153: 1, 365: 20 }, auraOff: {} },
+    l: { life: 2805, maxLife: 2805, P: { life: 2805, actives: [s365, s153], main: s153 } },
+    v: { x: 0, y: 0 },
+    Y: {},
+    room: null
+  });
+  assert.equal(h1.ctx.__vlmRestoreVuotAiState(true), true);
+  assert.equal(h1.ctx.o.main, 365);
+
+  const s353 = { id: 353, req: 80, dps: 4500 };
+  const h2 = loadVaCombatHarness({
+    actives: [s353],
+    o: { fac: 'wudu', name: 'Cay1', main: 'basic', mainLock: false, rot: false, sk: { 69: 20, 353: 20 }, auraOff: { 69: true } },
+    l: { life: 3924, maxLife: 3924, P: { life: 3924, actives: [s353] } },
+    v: { x: 0, y: 0 },
+    Y: {},
+    room: null
+  });
+  assert.equal(h2.ctx.__vlmRestoreVuotAiState(true), true);
+  assert.equal(h2.ctx.o.main, 353);
+  assert.equal(h2.ctx.o.auraOff[69], false);
+});
+
+test('window.__VLM_VUOT_AI__.getSnapshot reports hasStrongLeech=true for VĐK 368/158 via P.actives', () => {
+  const gpSrc = fs.readFileSync(path.join(ROOT, 'src', 'inject', 'game-patcher.js'), 'utf8');
+  assert.ok(gpSrc.includes('const pAct = (typeof l !== "undefined" && l && l.P && Array.isArray(l.P.actives))'));
+  assert.ok(gpSrc.includes('hasStrongLeech: Boolean(isWpnSkill && leechVal >= 3)'));
+  assert.ok(gpSrc.includes('!window.__VLM_VA_BLOCK_COMPANION__'));
+});

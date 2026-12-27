@@ -1652,8 +1652,9 @@ export class Coordinator extends EventEmitter {
     if (!acc) throw new Error('Không tìm thấy tài khoản');
     const rt = this._getRuntime(accountId);
 
-    if (rt.page && rt.status === 'RUNNING') {
-      const res = await rt.page.evaluate(buildScanCharNameScript()).catch(() => null);
+    const scanHandle = this._getActiveHandle(rt);
+    if (scanHandle) {
+      const res = await scanHandle.evaluate(buildScanCharNameScript()).catch(() => null);
       if (res?.charName) {
         this._onCharNameDetected(accountId, res.charName);
         return { charName: res.charName, source: res.source };
@@ -2539,7 +2540,8 @@ export class Coordinator extends EventEmitter {
   async runTransferForAccount(accountId, options = {}) {
     const acc = this.store.getAccount(accountId);
     const rt = this._getRuntime(accountId);
-    if (!acc || !rt.page || rt.status !== 'RUNNING') {
+    const trHandle = this._getActiveHandle(rt);
+    if (!acc || !trHandle) {
       return { ok: false, error: 'Tài khoản chưa sẵn sàng trong game' };
     }
     if (!options.manual && acc.role !== 'MAIN' && this.store.getSettings().humanMode) {
@@ -2589,6 +2591,7 @@ export class Coordinator extends EventEmitter {
       }
     }
 
+    const prevStatus = rt.status;
     rt.transferInProgress = true;
     rt.status = 'TRANSFERRING';
     this._emitState();
@@ -2596,7 +2599,7 @@ export class Coordinator extends EventEmitter {
       let claimed = 0;
       if (isMain || captainOf) {
         try {
-          const claimRes = await rt.page.evaluate(buildMainClaimMailScript({ humanize }), true, 45000);
+          const claimRes = await trHandle.evaluate(buildMainClaimMailScript({ humanize }), true, 45000);
           claimed = Number(claimRes?.claimed || 0);
           if (claimed > 0) {
             rt.lastMailClaimedAt = Date.now();
@@ -2627,7 +2630,7 @@ export class Coordinator extends EventEmitter {
       const maxBatches = isAutoHuman ? 2 : 5;
       while (batches < maxBatches) {
         const batchMaxItems = isAutoHuman ? (3 + Math.floor(Math.random() * 5)) : 10;
-        const res = await rt.page.evaluate(buildCloneSendMailScript({
+        const res = await trHandle.evaluate(buildCloneSendMailScript({
           targetMainCharName: targetChar,
           keepKnb: acc.transferConfig?.keepKnb ?? 0,
           sendKnbThreshold: acc.transferConfig?.sendKnbThreshold ?? 1000,
@@ -2684,7 +2687,7 @@ export class Coordinator extends EventEmitter {
             const hasRunningMain = this.store.listAccounts().some((a) => {
               if (a.role !== 'MAIN') return false;
               const mRt = this.workers.get(a.id);
-              return Boolean(mRt && mRt.page && mRt.status === 'RUNNING');
+              return Boolean(this._getActiveHandle(mRt));
             });
             if (hasRunningMain) {
               await this.claimAllOnMains();
@@ -2699,7 +2702,7 @@ export class Coordinator extends EventEmitter {
       return { ok: true, claimed, sentKnb: totalKnb, sentItems: totalItems };
     } finally {
       rt.transferInProgress = false;
-      if (rt.status === 'TRANSFERRING') rt.status = 'RUNNING';
+      if (rt.status === 'TRANSFERRING') rt.status = prevStatus === 'PAUSED_VISIBLE' ? 'PAUSED_VISIBLE' : 'RUNNING';
       this._emitState();
     }
   }
@@ -2709,9 +2712,10 @@ export class Coordinator extends EventEmitter {
     const results = [];
     for (const main of mains) {
       const rt = this.workers.get(main.id);
-      if (!rt || !rt.page || rt.status !== 'RUNNING') continue;
+      const handle = this._getActiveHandle(rt);
+      if (!handle) continue;
       try {
-        const res = await rt.page.evaluate(buildMainClaimMailScript(), true, 35000);
+        const res = await handle.evaluate(buildMainClaimMailScript(), true, 35000);
         if (res?.claimed > 0) {
           this._log(main.id, `📬 Nick Chính đã nhận ${res.claimed} thư tài nguyên từ Clone!`, 'success');
         }
@@ -4093,8 +4097,8 @@ export class Coordinator extends EventEmitter {
 
     const accounts = this.store.listAccounts().filter((a) => a.enabled);
     const running = accounts
-      .map((acc) => ({ acc, rt: this.workers.get(acc.id) }))
-      .filter(({ acc, rt }) => rt && rt.status === 'RUNNING' && rt.page && rt.gold > 0 && (rt.charName || acc.charName));
+      .map((acc) => ({ acc, rt: this.workers.get(acc.id), handle: this._getActiveHandle(this.workers.get(acc.id)) }))
+      .filter(({ acc, rt, handle }) => rt && handle && rt.gold > 0 && (rt.charName || acc.charName));
     if (running.length < 2) return;
 
     const recipientEntry = running
@@ -4165,7 +4169,7 @@ export class Coordinator extends EventEmitter {
     donor.rt.transferInProgress = true;
     try {
       const payloadJson = JSON.stringify({ toName, itemUids: [], gold: Math.round(sendVan * 10000), knb: 0, note });
-      const res = await donor.rt.page.evaluate(
+      const res = await donor.handle.evaluate(
         `(async function(){
           if (!window.__VLM_EXTRAS__ || typeof window.__VLM_EXTRAS__.sendMail !== 'function') return { ok: false, error: 'no_bridge' };
           return await window.__VLM_EXTRAS__.sendMail(${payloadJson});
@@ -4208,21 +4212,21 @@ export class Coordinator extends EventEmitter {
 
     const running = this.store.listAccounts()
       .filter((a) => a.enabled)
-      .map((acc) => ({ acc, rt: this.workers.get(acc.id) }))
-      .filter(({ acc, rt }) => rt && rt.status === 'RUNNING' && rt.page && (rt.charName || acc.charName));
+      .map((acc) => ({ acc, rt: this.workers.get(acc.id), handle: this._getActiveHandle(this.workers.get(acc.id)) }))
+      .filter(({ acc, rt, handle }) => rt && handle && (rt.charName || acc.charName));
     if (running.length < 2) return { ok: true, sent: 0, exchanged: 0, kim: 0, reason: 'need_2_running' };
 
     this._goldSetShareBusy = true;
     try {
       const snaps = [];
       const enabledSets = new Set();
-      for (const { acc, rt } of running) {
+      for (const { acc, rt, handle } of running) {
         const list = (acc.autoConfig?.autoExchangeGoldSets !== false && Array.isArray(acc.autoConfig?.exchangeGoldSets))
           ? acc.autoConfig.exchangeGoldSets
           : ['kim_phong', 'thien_hoang', 'dinh_quoc'];
         for (const sid of list) enabledSets.add(sid);
         try {
-          const snap = await rt.page.evaluate(
+          const snap = await handle.evaluate(
             `(async function(){
               if (!window.__VLM_GAME_ACTIONS__ || typeof window.__VLM_GAME_ACTIONS__.getGoldSetPieceSnapshot !== 'function') return { ok: false, pieces: [] };
               return await window.__VLM_GAME_ACTIONS__.getGoldSetPieceSnapshot();
@@ -4262,7 +4266,8 @@ export class Coordinator extends EventEmitter {
       const receiverIds = new Set();
       for (const mv of plan) {
         const donorRt = this.workers.get(mv.fromAccountId);
-        if (!donorRt || !donorRt.page || donorRt.transferInProgress) continue;
+        const donorHandle = this._getActiveHandle(donorRt);
+        if (!donorRt || !donorHandle || donorRt.transferInProgress) continue;
         donorRt.transferInProgress = true;
         try {
           const payloadJson = JSON.stringify({
@@ -4272,7 +4277,7 @@ export class Coordinator extends EventEmitter {
             knb: 0,
             note: 'ghep bo hk'
           });
-          const r = await donorRt.page.evaluate(
+          const r = await donorHandle.evaluate(
             `(async function(){
               if (!window.__VLM_EXTRAS__ || typeof window.__VLM_EXTRAS__.sendMail !== 'function') return { ok: false, error: 'no_bridge' };
               return await window.__VLM_EXTRAS__.sendMail(${payloadJson});
@@ -4306,9 +4311,10 @@ export class Coordinator extends EventEmitter {
         const setIdsJson = JSON.stringify([...enabledSets]);
         for (const rid of receiverIds) {
           const recRt = this.workers.get(rid);
-          if (!recRt || !recRt.page) continue;
+          const recHandle = this._getActiveHandle(recRt);
+          if (!recRt || !recHandle) continue;
           try {
-            await recRt.page.evaluate(
+            await recHandle.evaluate(
               `(async function(){
                 if (window.__VLM_EXTRAS__ && typeof window.__VLM_EXTRAS__.claimAllMail === 'function') {
                   return await window.__VLM_EXTRAS__.claimAllMail();
@@ -4318,7 +4324,7 @@ export class Coordinator extends EventEmitter {
               true,
               20000
             );
-            const ex = await recRt.page.evaluate(
+            const ex = await recHandle.evaluate(
               `(async function(){
                 if (!window.__VLM_GAME_ACTIONS__ || typeof window.__VLM_GAME_ACTIONS__.exchangeGoldSets !== 'function') return { ok: false, exchanged: 0, kim: 0 };
                 return await window.__VLM_GAME_ACTIONS__.exchangeGoldSets(${setIdsJson});
@@ -4354,8 +4360,8 @@ export class Coordinator extends EventEmitter {
 
     const enabledAccounts = this.store.listAccounts().filter((a) => a.enabled);
     const running = enabledAccounts
-      .map((acc) => ({ acc, rt: this.workers.get(acc.id) }))
-      .filter(({ acc, rt }) => rt && rt.status === 'RUNNING' && rt.page && (rt.charName || acc.charName));
+      .map((acc) => ({ acc, rt: this.workers.get(acc.id), handle: this._getActiveHandle(this.workers.get(acc.id)) }))
+      .filter(({ acc, rt, handle }) => rt && handle && (rt.charName || acc.charName));
     if (running.length < 1) return { ok: true, sent: 0, opened: 0, sold: 0, reason: 'none_running' };
     if (running.length < 2 && !settings.horseAutoOpenChests) return { ok: true, sent: 0, opened: 0, sold: 0, reason: 'need_2_running' };
 
@@ -4363,10 +4369,10 @@ export class Coordinator extends EventEmitter {
     try {
       let opened = 0;
       const snapshots = [];
-      for (const { acc, rt } of running) {
+      for (const { acc, rt, handle } of running) {
         try {
           if (settings.horseAutoOpenChests) {
-            const openRes = await rt.page.evaluate(
+            const openRes = await handle.evaluate(
               `(async function(){
                 if (!window.__VLM_EXTRAS__ || typeof window.__VLM_EXTRAS__.openHorseChests !== 'function') return { ok: false, opened: 0 };
                 return await window.__VLM_EXTRAS__.openHorseChests();
@@ -4380,7 +4386,7 @@ export class Coordinator extends EventEmitter {
               this._log(acc.id, `🎁 [Chia Ngựa] ${acc.username}: mở ${got} Rương Ngựa`, 'success');
             }
           }
-          const snap = await rt.page.evaluate(
+          const snap = await handle.evaluate(
             `(async function(){
               if (!window.__VLM_EXTRAS__ || typeof window.__VLM_EXTRAS__.getHorseSnapshot !== 'function') return { ok: false };
               try { if (typeof window.__VLM_EXTRAS__.stashNewHorses === 'function') await window.__VLM_EXTRAS__.stashNewHorses(); } catch (_) {}
@@ -4424,7 +4430,8 @@ export class Coordinator extends EventEmitter {
       const recipientIdsToClaim = new Set();
       for (const item of plan) {
         const donorRt = this.workers.get(item.donorId);
-        if (!donorRt || !donorRt.page || donorRt.status !== 'RUNNING') continue;
+        const donorHandle = this._getActiveHandle(donorRt);
+        if (!donorRt || !donorHandle) continue;
         const note = notes[Math.floor(Math.random() * notes.length)];
         donorRt.transferInProgress = true;
         try {
@@ -4435,7 +4442,7 @@ export class Coordinator extends EventEmitter {
             knb: 0,
             note
           });
-          const res = await donorRt.page.evaluate(
+          const res = await donorHandle.evaluate(
             `(async function(){
               if (!window.__VLM_EXTRAS__ || typeof window.__VLM_EXTRAS__.sendMail !== 'function') return { ok: false, error: 'no_bridge' };
               return await window.__VLM_EXTRAS__.sendMail(${payloadJson});
@@ -4472,10 +4479,11 @@ export class Coordinator extends EventEmitter {
           for (const recId of recipientIdsToClaim) {
             const recAcc = this.store.getAccount(recId);
             const recRt = this.workers.get(recId);
-            if (!recRt || !recRt.page || recRt.status !== 'RUNNING') continue;
+            const recHandle = this._getActiveHandle(recRt);
+            if (!recRt || !recHandle) continue;
             if (!manual && recAcc?.autoConfig?.autoClaimMail === false) continue;
-            recRt.page.evaluate(buildMainClaimMailScript({ humanize: true, maxPerCall: 10 }), true, 30000)
-              .then(() => recRt.page.evaluate('(async function(){if(window.__VLM_EXTRAS__&&window.__VLM_EXTRAS__.stashNewHorses)await window.__VLM_EXTRAS__.stashNewHorses();})()', true, 12000))
+            recHandle.evaluate(buildMainClaimMailScript({ humanize: true, maxPerCall: 10 }), true, 30000)
+              .then(() => recHandle.evaluate('(async function(){if(window.__VLM_EXTRAS__&&window.__VLM_EXTRAS__.stashNewHorses)await window.__VLM_EXTRAS__.stashNewHorses();})()', true, 12000))
               .catch(() => {});
           }
         }, 4000);
@@ -4489,9 +4497,10 @@ export class Coordinator extends EventEmitter {
         });
         for (const entry of sellPlan) {
           const rt = this.workers.get(entry.accountId);
-          if (!rt || !rt.page || rt.status !== 'RUNNING') continue;
+          const handle = this._getActiveHandle(rt);
+          if (!rt || !handle) continue;
           try {
-            const sellRes = await rt.page.evaluate(
+            const sellRes = await handle.evaluate(
               `(async function(){
                 if (!window.__VLM_EXTRAS__ || typeof window.__VLM_EXTRAS__.sellSpareHorses !== 'function') return { ok: false, sold: 0 };
                 return await window.__VLM_EXTRAS__.sellSpareHorses(${JSON.stringify(entry.uids)});
@@ -4520,9 +4529,10 @@ export class Coordinator extends EventEmitter {
   }
 
   async _unpackMainHkmpShardsOnPage(acc, rt) {
-    if (!rt || !rt.page || rt.status !== 'RUNNING') return { ok: false, unpackedPacks: 0, unpackedShards: 0 };
+    const handle = this._getActiveHandle(rt);
+    if (!rt || !handle) return { ok: false, unpackedPacks: 0, unpackedShards: 0 };
     try {
-      const res = await rt.page.evaluate(
+      const res = await handle.evaluate(
         `(async function(){
           if (!window.__VLM_EXTRAS__ || typeof window.__VLM_EXTRAS__.unpackHkmpShards !== 'function') {
             return { ok: false, unpackedPacks: 0, unpackedShards: 0, error: 'no_bridge' };
@@ -4562,12 +4572,13 @@ export class Coordinator extends EventEmitter {
         freeSlots: 0,
         packRefused: ''
       };
-      if (!rt || !rt.page || rt.status !== 'RUNNING') {
+      const handle = this._getActiveHandle(rt);
+      if (!rt || !handle) {
         snaps.push(base);
         continue;
       }
       try {
-        const res = await rt.page.evaluate(
+        const res = await handle.evaluate(
           `(async function(){
             if (!window.__VLM_EXTRAS__ || typeof window.__VLM_EXTRAS__.getHkmpShardSnapshot !== 'function') {
               return { ok: false, error: 'no_bridge' };
@@ -4604,14 +4615,15 @@ export class Coordinator extends EventEmitter {
     const acc = this.store.getAccount(accountId);
     if (!acc) return { ok: false, error: 'Không tìm thấy tài khoản.' };
     const rt = this.workers.get(accountId);
-    if (!rt || !rt.page || rt.status !== 'RUNNING') {
+    const handle = this._getActiveHandle(rt);
+    if (!rt || !handle) {
       return { ok: false, error: 'Tài khoản chưa online.' };
     }
     const setIds = Array.isArray(acc.autoConfig?.exchangeGoldSets)
       ? acc.autoConfig.exchangeGoldSets
       : ['kim_phong', 'thien_hoang', 'dinh_quoc'];
     try {
-      const res = await rt.page.evaluate(
+      const res = await handle.evaluate(
         `(async () => { const a = window.__VLM_GAME_ACTIONS__; if (!a || typeof a.exchangeGoldSets !== 'function') return { ok: false, error: 'Chưa sẵn sàng API Thu Hồi Sứ' }; return await a.exchangeGoldSets(${JSON.stringify(setIds)}); })()`,
         true,
         25000
@@ -4639,10 +4651,11 @@ export class Coordinator extends EventEmitter {
     let unpackedShards = 0;
     for (const main of mains) {
       const rt = this.workers.get(main.id);
-      if (!rt || !rt.page || rt.status !== 'RUNNING') continue;
+      const handle = this._getActiveHandle(rt);
+      if (!rt || !handle) continue;
       for (let round = 0; round < 3; round++) {
         try {
-          const cr = await rt.page.evaluate(buildMainClaimMailScript({ humanize: false, maxPerCall: 20 }), true, 35000);
+          const cr = await handle.evaluate(buildMainClaimMailScript({ humanize: false, maxPerCall: 20 }), true, 35000);
           const got = Number(cr?.claimed) || 0;
           claimed += got;
           if (got < 20) break;
@@ -4681,7 +4694,7 @@ export class Coordinator extends EventEmitter {
       let sentMails = 0;
       const skipped = [];
 
-      const sendPackMail = async (rt, itemUids) => {
+      const sendPackMail = async (handle, itemUids) => {
         const payloadJson = JSON.stringify({
           toName: mainCharName,
           itemUids,
@@ -4689,7 +4702,7 @@ export class Coordinator extends EventEmitter {
           knb: 0,
           note: 'gui manh hkmp'
         });
-        return rt.page.evaluate(
+        return handle.evaluate(
           `(async function(){
             if (!window.__VLM_EXTRAS__ || typeof window.__VLM_EXTRAS__.sendMail !== 'function') return { ok: false, error: 'no_bridge' };
             return await window.__VLM_EXTRAS__.sendMail(${payloadJson});
@@ -4706,7 +4719,8 @@ export class Coordinator extends EventEmitter {
         if ((!snap.shards || snap.shards.length === 0) && (!snap.packed || snap.packed.length === 0)) continue;
 
         const rt = this.workers.get(snap.accountId);
-        if (!rt || !rt.page || rt.status !== 'RUNNING') continue;
+        const handle = this._getActiveHandle(rt);
+        if (!rt || !handle) continue;
         if (rt.transferInProgress) {
           skipped.push({ username: snap.username, reason: 'busy_transfer' });
           continue;
@@ -4726,7 +4740,7 @@ export class Coordinator extends EventEmitter {
         try {
           for (const batch of plan.preSendMailBatches) {
             const uids = batch.map((x) => x.uid);
-            const mailRes = await sendPackMail(rt, uids);
+            const mailRes = await sendPackMail(handle, uids);
             if (mailRes && mailRes.ok) {
               sentMails++;
               accSentPacks += uids.length;
@@ -4746,7 +4760,7 @@ export class Coordinator extends EventEmitter {
             this._log(snap.accountId, `⚠️ [Mảnh HKMP] ${snap.username} hành trang đầy, không thể đóng gói`, 'warn');
           } else {
             for (const batch of plan.packBatches) {
-              const packRes = await rt.page.evaluate(
+              const packRes = await handle.evaluate(
                 `(async function(){
                   if (!window.__VLM_EXTRAS__ || typeof window.__VLM_EXTRAS__.packHkmpShards !== 'function') return { ok: false, error: 'no_bridge', packed: [], uids: [] };
                   return await window.__VLM_EXTRAS__.packHkmpShards(${JSON.stringify(batch)});
@@ -4756,7 +4770,7 @@ export class Coordinator extends EventEmitter {
               );
               const uids = Array.isArray(packRes?.uids) ? packRes.uids : [];
               if (uids.length > 0) {
-                const mailRes = await sendPackMail(rt, uids);
+                const mailRes = await sendPackMail(handle, uids);
                 if (mailRes && mailRes.ok) {
                   sentMails++;
                   accSentPacks += uids.length;
@@ -4793,11 +4807,12 @@ export class Coordinator extends EventEmitter {
       let unpackedShards = 0;
       const mainSnap = mainAcc ? snaps.find((s) => s.accountId === mainAcc.id) : null;
       const mainHasPacked = Boolean(mainSnap && Array.isArray(mainSnap.packed) && mainSnap.packed.length > 0);
-      if (mainAcc && mainRt && mainRt.page && mainRt.status === 'RUNNING' && (sentMails > 0 || mainHasPacked)) {
+      const mainHandle = this._getActiveHandle(mainRt);
+      if (mainAcc && mainRt && mainHandle && (sentMails > 0 || mainHasPacked)) {
         if (sentMails > 0) await new Promise((r) => setTimeout(r, 2500));
         for (let round = 0; round < 3; round++) {
           try {
-            const cr = await mainRt.page.evaluate(buildMainClaimMailScript({ humanize: false, maxPerCall: 20 }), true, 35000);
+            const cr = await mainHandle.evaluate(buildMainClaimMailScript({ humanize: false, maxPerCall: 20 }), true, 35000);
             const got = Number(cr?.claimed) || 0;
             if (got < 20) break;
           } catch {
@@ -4860,10 +4875,15 @@ export class Coordinator extends EventEmitter {
     return Boolean(rt && (rt.status === 'RUNNING' || rt.status === 'PAUSED_VISIBLE'));
   }
 
-  _getVuotAiHandle(rt) {
+  _getActiveHandle(rt) {
     if (!rt) return null;
     if (rt.status === 'PAUSED_VISIBLE' && rt.visibleHandle) return rt.visibleHandle;
-    return rt.page || null;
+    if (rt.status === 'RUNNING' && rt.page) return rt.page;
+    return null;
+  }
+
+  _getVuotAiHandle(rt) {
+    return this._getActiveHandle(rt);
   }
 
   checkVuotAiPreflight({ pay = false, nowMs = Date.now() } = {}) {
@@ -5591,18 +5611,18 @@ export class Coordinator extends EventEmitter {
     const mainAcc = allEnabled.find((a) => a.role === 'MAIN') || null;
     const mainName = String(mainAcc ? (this.workers.get(mainAcc.id)?.charName || mainAcc.charName || '') : '').trim();
     const online = allEnabled
-      .map((acc) => ({ acc, rt: this.workers.get(acc.id) }))
-      .filter(({ rt }) => rt && rt.status === 'RUNNING' && rt.page);
+      .map((acc) => ({ acc, rt: this.workers.get(acc.id), handle: this._getActiveHandle(this.workers.get(acc.id)) }))
+      .filter(({ rt, handle }) => rt && handle);
     if (!online.length) return { ok: true, unlocked: 0, sentVac: 0, sentTtch: 0, reason: 'none_running' };
 
     const { vnDate } = getVnClock();
     let unlocked = 0;
     let sentVac = 0;
     let sentTtch = 0;
-    for (const { acc, rt } of online) {
+    for (const { acc, rt, handle } of online) {
       if (rt.transferInProgress) continue;
       try {
-        await rt.page.evaluate(
+        await handle.evaluate(
           `(async function(){
             if (window.__VLM_EXTRAS__ && typeof window.__VLM_EXTRAS__.claimAllMail === 'function') {
               return await window.__VLM_EXTRAS__.claimAllMail();
@@ -5623,7 +5643,7 @@ export class Coordinator extends EventEmitter {
             rt.transferInProgress = true;
             try {
               const payloadJson = JSON.stringify({ toName: mainName, itemUids: uids.slice(0, 10), gold: 0, knb: 0, note: 'do va' });
-              const sr = await rt.page.evaluate(
+              const sr = await handle.evaluate(
                 `(async function(){
                   if (!window.__VLM_EXTRAS__ || typeof window.__VLM_EXTRAS__.sendMail !== 'function') return { ok: false, error: 'no_bridge' };
                   return await window.__VLM_EXTRAS__.sendMail(${payloadJson});

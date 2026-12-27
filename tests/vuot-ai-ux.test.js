@@ -182,3 +182,48 @@ test('All 6 POST /api/vuotai/* routes parse JSON body via readJsonBody (no readB
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('PAUSED_VISIBLE accounts with visibleHandle are scanned/funneled (not reported offline)', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dstk-pv-gather-'));
+  try {
+    const store = new ConfigStore(dir);
+    store.load();
+    const acc = store.upsertAccount({ username: 'pv_main', password: 'pw', role: 'MAIN', enabled: true, charName: 'MainPV' });
+    const coord = new Coordinator(store);
+    const calls = [];
+    const visibleHandle = {
+      evaluate: async (expr) => {
+        calls.push(expr);
+        if (expr.includes('getHkmpShardSnapshot')) {
+          return { ok: true, charName: 'MainPV', faction: 'wudang', shards: [{ id: 's1', name: 'Mảnh test', count: 2 }], packed: [], invUsed: 10, invMax: 60, freeSlots: 50 };
+        }
+        if (expr.includes('exchangeGoldSets')) {
+          return { ok: true, exchanged: 1, kim: 20, sets: ['Kim Phong'], used: 1, daily: 10 };
+        }
+        if (expr.includes('unlockAndCollectValuables')) {
+          return { ok: true, unlockedCount: 1, transferableUids: [], vacQty: 0, ttchQty: 0 };
+        }
+        return { ok: true };
+      }
+    };
+    coord.workers.set(acc.id, {
+      ...coord._getRuntime(acc.id),
+      status: 'PAUSED_VISIBLE',
+      page: null,
+      visibleHandle,
+      charName: 'MainPV'
+    });
+
+    const hkmp = await coord.scanHkmpShards();
+    assert.equal(hkmp.accounts?.[0]?.online, true, 'scanHkmpShards must mark PAUSED_VISIBLE as online');
+    const ex = await coord.exchangeGoldSetsForAccount(acc.id);
+    assert.equal(ex.ok, true);
+    assert.equal(ex.exchanged, 1);
+    const vaLoot = await coord.unlockAndFunnelVuotAiLoot({ includeChests: true });
+    assert.equal(vaLoot.ok, true);
+    assert.equal(vaLoot.unlocked, 1);
+    assert.ok(calls.length >= 3);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

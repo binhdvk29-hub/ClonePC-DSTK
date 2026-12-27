@@ -5165,10 +5165,12 @@ export class Coordinator extends EventEmitter {
     const cfg = this._getVuotAiConfig();
     const pf = this.checkVuotAiPreflight({ pay });
     if (!force && !pf.ok) {
-      this.vuotAiState.lastError = pf.issues[0] || 'Không đạt pre-flight';
+      const errMsg = pf.issues[0] || 'Không đạt pre-flight';
+      this.vuotAiState.lastError = errMsg;
       this.vuotAiState.preflightIssues = pf.issues;
+      this._log(pf.leaderId || null, `⚠️ Chưa tạo được phòng Vượt Ải: ${errMsg}`, 'warn');
       this._emitState();
-      return { ok: false, issues: pf.issues, error: pf.issues[0] };
+      return { ok: false, issues: pf.issues, error: errMsg };
     }
     const { leaderId, memberIds } = pf;
     if (!leaderId || memberIds.length === 0) {
@@ -5209,6 +5211,7 @@ export class Coordinator extends EventEmitter {
       const errMsg = `Chưa mở phòng vì còn acc kẹt trong Tháp/PB: ${stuckNames.join(', ')}`;
       this.vuotAiState.lastError = errMsg;
       this.vuotAiState.stepText = '';
+      this._log(leaderId, `⚠️ ${errMsg}`, 'warn');
       this._emitState();
       return { ok: false, error: errMsg, stuck: stuckNames };
     }
@@ -5224,6 +5227,7 @@ export class Coordinator extends EventEmitter {
       const errMsg = String(openRes?.error || openRes?.data?.error || 'Không mở được phòng Vượt Ải.');
       this.vuotAiState.lastError = errMsg;
       this.vuotAiState.stepText = '';
+      this._log(leaderId, `⚠️ Mở phòng Vượt Ải thất bại: ${errMsg}`, 'warn');
       this._emitState();
       return { ok: false, error: errMsg, detail: openRes };
     }

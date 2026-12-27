@@ -341,3 +341,64 @@ test('window.__VLM_VUOT_AI__.getSnapshot reports hasStrongLeech=true for VĐK 36
   assert.ok(gpSrc.includes('hasStrongLeech: Boolean(isWpnSkill && leechVal >= 3)'));
   assert.ok(gpSrc.includes('!window.__VLM_VA_BLOCK_COMPANION__'));
 });
+
+test('__VLM_VA_HOLD_UNTIL__ persists across combat frames while preparing (!inVa && !inLobby) and clears on clearHold()', () => {
+  const gpSrc = fs.readFileSync(path.join(ROOT, 'src', 'inject', 'game-patcher.js'), 'utf8');
+  const start = gpSrc.indexOf('function __vlmVuotAiMeta()');
+  const bridgeEnd = gpSrc.indexOf('  claimXp: async function ()');
+  const code = gpSrc.slice(start, bridgeEnd) + '\n};\n';
+  const nowVal = 1_000_000;
+  const ctx = {
+    window: { __VLM_VUOT_AI_CFG__: { autoAntiReflect: true, followLeader: true, potHpPct: 95 }, __VLM_VA_HOLD_UNTIL__: 0 },
+    document: { getElementById: () => null },
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    Date: { now: () => nowVal },
+    Math, Number, String, Boolean, Array, Object, Set, JSON, console,
+    o: { fac: 8, name: 'Leader', main: 368, sk: { 368: 20 } },
+    l: { town: false, tower: false, dg: null, enemies: [] },
+    vuotAi: { room: () => null, mates: () => [] }
+  };
+  vm.createContext(ctx);
+  vm.runInContext(code, ctx);
+
+  ctx.window.__VLM_VUOT_AI__.leaveInstances();
+  assert.equal(ctx.window.__VLM_VA_HOLD_UNTIL__, nowVal + 180000);
+  // Combat tick before lobby is created must NOT wipe hold!
+  ctx.__vlmVuotAiCombatStep(0.05);
+  assert.equal(ctx.window.__VLM_VA_HOLD_UNTIL__, nowVal + 180000);
+  assert.equal(ctx.__vlmVuotAiMeta().vaPreparing, true);
+  // Explicit clearHold() resets it to 0
+  ctx.window.__VLM_VUOT_AI__.clearHold();
+  assert.equal(ctx.window.__VLM_VA_HOLD_UNTIL__, 0);
+  assert.equal(ctx.__vlmVuotAiMeta().vaPreparing, false);
+});
+
+test('openRoom/joinRoom match game.js payload (omit pay when false, send pay:true when paid)', async () => {
+  const gpSrc = fs.readFileSync(path.join(ROOT, 'src', 'inject', 'game-patcher.js'), 'utf8');
+  const start = gpSrc.indexOf('window.__VLM_VUOT_AI__ = {');
+  const end = gpSrc.indexOf('  claimXp: async function ()');
+  const code = gpSrc.slice(start, end) + '\n};\n';
+  const calls = [];
+  const ctx = {
+    window: { __VLM_VA_HOLD_UNTIL__: 0 },
+    Date, Boolean, String, Number, Object, Array, JSON, Math,
+    __vlmVuotAiMeta: () => ({ inVa: false, inLobby: false, vaPreparing: false }),
+    __vlmRestoreVuotAiState: () => false
+  };
+  vm.createContext(ctx);
+  vm.runInContext(code, ctx);
+  ctx.window.__VLM_VUOT_AI__._post = async (url, body, useReward) => {
+    calls.push({ url, body, useReward });
+    return { ok: true };
+  };
+  await ctx.window.__VLM_VUOT_AI__.openRoom(true, false);
+  await ctx.window.__VLM_VUOT_AI__.openRoom(true, true);
+  await ctx.window.__VLM_VUOT_AI__.joinRoom('123456', false);
+  await ctx.window.__VLM_VUOT_AI__.joinRoom('654321', true);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
+    { url: '/api/vuot-ai/open', body: { private: true }, useReward: false },
+    { url: '/api/vuot-ai/open', body: { private: true, pay: true }, useReward: true },
+    { url: '/api/vuot-ai/join', body: { code: '123456' }, useReward: false },
+    { url: '/api/vuot-ai/join', body: { code: '654321', pay: true }, useReward: true }
+  ]);
+});

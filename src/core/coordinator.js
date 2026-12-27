@@ -1250,6 +1250,9 @@ export class Coordinator extends EventEmitter {
           const nowErr = Date.now();
           const isAuthErr = /ERR_PROXY_AUTH/i.test(String(errText || ''));
           const isMainDoc = resType === 'Document';
+          if (!isAuthErr && runtime.lastProxyErrAt > 0 && nowErr - runtime.lastProxyErrAt > 60_000) {
+            runtime.proxyFailStreak = 0;
+          }
           if (!isAuthErr && !isMainDoc && nowErr - (runtime.lastProxyErrAt || 0) < 3000) return;
           runtime.lastProxyErrAt = nowErr;
           runtime.proxyFailStreak = (runtime.proxyFailStreak || 0) + (isAuthErr ? 3 : 1);
@@ -2940,8 +2943,54 @@ export class Coordinator extends EventEmitter {
       if (runningIds.length > 0) {
         this._emitState();
       }
+      this._maybeAutoRecoverProxyDead();
     } finally {
       this._watchdogBusy = false;
+    }
+  }
+
+  _maybeAutoRecoverProxyDead() {
+    const now = Date.now();
+    const backoffs = [45_000, 60_000, 90_000, 120_000, 180_000];
+    const groups = this.store.listProxyGroups();
+    for (const acc of this.store.listAccounts()) {
+      if (!acc.enabled) continue;
+      const rt = this.workers.get(acc.id);
+      if (!rt) continue;
+      if (rt.status !== 'ERROR' || !rt.proxyDead || rt.manualPaused || this.manualPausedIds?.has(acc.id)) {
+        if (rt.status === 'RUNNING') {
+          rt.proxyProbeAttempts = 0;
+          rt.nextProxyProbeAt = 0;
+        }
+        continue;
+      }
+      if (now < (rt.nextProxyProbeAt || 0)) continue;
+      const attempt = Number(rt.proxyProbeAttempts || 0);
+      rt.proxyProbeAttempts = attempt + 1;
+      rt.nextProxyProbeAt = now + backoffs[Math.min(attempt, backoffs.length - 1)];
+
+      const wantProxyId = String(acc.proxyGroupId || 'direct').trim() || 'direct';
+      if (wantProxyId === 'direct') continue;
+      const rawGroup = groups.find((g) => g.id === wantProxyId);
+      if (!rawGroup?.proxyUrl) continue;
+      let host = '';
+      let port = 0;
+      try {
+        const u = new URL(rawGroup.proxyUrl);
+        host = u.hostname;
+        port = Number(u.port) || (u.protocol === 'socks5:' ? 1080 : (u.protocol === 'https:' ? 443 : 80));
+      } catch {
+        continue;
+      }
+      probeTcpReachable(host, port, 3500).then((res) => {
+        if (!res?.ok) return;
+        const cur = this.workers.get(acc.id);
+        if (!cur || cur.status !== 'ERROR' || !cur.proxyDead || cur.manualPaused || this.manualPausedIds?.has(acc.id)) return;
+        cur.proxyProbeAttempts = 0;
+        cur.nextProxyProbeAt = 0;
+        this._log(acc.id, `✅ [${acc.username}] Proxy đã kết nối lại — tự động khởi động lại tài khoản!`, 'success');
+        this.startAccount(acc.id, { bypassStagger: true }).catch(() => {});
+      }).catch(() => {});
     }
   }
 

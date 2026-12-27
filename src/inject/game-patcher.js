@@ -2033,7 +2033,8 @@ function __vlmPickReflectPlan() {
       const sid = Number(sk.id);
       const normId = Number.isFinite(sid) ? sid : sk.id;
       const meta = (typeof T !== "undefined" && T) ? T[sk.id] : null;
-      if (meta && typeof E3 === "function" && !E3(meta, mounted)) continue;
+      const canAutoDismount = (typeof S3 === "function") ? Boolean(S3()) : (o.autoRide !== false);
+      if (!canAutoDismount && meta && typeof E3 === "function" && !E3(meta, mounted)) continue;
       if (meta && typeof te === "function" && te(meta)) continue;
       const req = Number((meta && meta.req) || sk.req || 0) || 0;
       const form = (meta && meta.form != null) ? Number(meta.form) : -1;
@@ -2152,6 +2153,12 @@ function __vlmPickSafeReflectSkill() {
 
 function __vlmApplyMainSkill(skillId, st) {
   const wantId = skillId === "basic" ? "basic" : Number(skillId);
+  if (wantId !== "basic" && typeof l !== "undefined" && l && l.mounted &&
+      typeof T !== "undefined" && T && T[wantId] && typeof E3 === "function" && !E3(T[wantId], true) &&
+      typeof Ka === "function") {
+    if ((l.rideCd || 0) > 0) l.rideCd = 0;
+    Ka(false, true);
+  }
   const curPMainId = (typeof l !== "undefined" && l && l.P && l.P.main) ? l.P.main.id : undefined;
   const changed = o.rot !== false || o.mainLock !== true || o.main !== wantId || curPMainId !== wantId;
   o.rot = false;

@@ -402,3 +402,31 @@ test('openRoom/joinRoom match game.js payload (omit pay when false, send pay:tru
     { url: '/api/vuot-ai/join', body: { code: '654321', pay: true }, useReward: true }
   ]);
 });
+
+test('Stage 27 picks grounded 1x/3x skill (never basic) and dismounts when l.mounted=true with autoRide on', () => {
+  const nkhn = { id: 368, n: 'Nhân Kiếm Hợp Nhất', req: 80, form: 1, nMis: 3, rad: 90, melee: true, dps: 500, wpn: true };
+  const s155 = { id: 155, n: 'Thương Hải Minh Nguyệt', req: 10, form: 1, nMis: 1, rad: 480, melee: false, dps: 120, wpn: true };
+  const s158 = { id: 158, n: 'Kiếm Phi Kinh Thiên', req: 30, form: 6, nMis: 1, rad: 400, melee: false, dps: 220, wpn: true };
+  const kaCalls = [];
+  const h = loadVaCombatHarness({
+    actives: [nkhn, s155, s158],
+    o: { fac: 8, name: 'VDMount', main: 368, mainLock: true, rot: false, autoRide: true, sk: { 368: 20, 155: 1, 158: 1 } },
+    l: { life: 900, mounted: true, rideCd: 0.5 },
+    v: { x: 0, y: 0 },
+    Y: {},
+    room: { phase: 'active', stage: 27, mode: 'reflect', leader: true, members: [{ name: 'VDMount', leader: true }] },
+    enemies: [{ x: 100, y: 0, dead: false }]
+  });
+  h.ctx.E3 = (meta, mnt) => !(mnt && [155, 158, 368].includes(Number(meta?.id)));
+  h.ctx.S3 = () => true;
+  h.ctx.Ka = (want, silent) => {
+    kaCalls.push([want, silent]);
+    h.ctx.l.mounted = Boolean(want);
+    return true;
+  };
+  h.ctx.__vlmVuotAiCombatStep(0.05);
+  assert.notEqual(h.ctx.o.main, 'basic', 'must not fall back to basic when mounted with autoRide enabled');
+  assert.ok([155, 158].includes(h.ctx.o.main), 'must pick grounded 1x/3x skill');
+  assert.equal(h.ctx.l.mounted, false, 'must proactively dismount for grounded Stage 27 skill');
+  assert.deepEqual(kaCalls, [[false, true]]);
+});

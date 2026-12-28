@@ -3116,7 +3116,7 @@ window.__VLM_VUOT_AI__ = {
         vacLocked: vacLocked,
         ttchLocked: ttchLocked,
         goldVan: (typeof o !== "undefined" && o) ? Math.floor((Number(o.gold) || 0) / 10000) : 0,
-        knb: (typeof Q === "function" && Q() && Q().stat) ? (Number(Q().stat.knb) || 0) : ((typeof o !== "undefined" && o) ? (Number(o.knb) || 0) : 0),
+        knb: (typeof o !== "undefined" && o) ? (Number(o.knb) || 0) : 0,
         level: (typeof o !== "undefined" && o) ? (Number(o.lvl) || 0) : 0,
         hpPct: Math.round((hpNow / hpMax) * 100),
         hasStrongLeech: Boolean(isWpnSkill && leechVal >= 3),
@@ -3180,7 +3180,7 @@ window.__VLM_VUOT_AI__ = {
     const hasChar = typeof o !== "undefined" && o;
     const knbNow = (snap && typeof snap.knb === "number" && (hasChar || typeof snap.freeLeft === "number" || typeof snap.paidLeft === "number"))
       ? snap.knb
-      : ((typeof Q === "function" && Q() && Q().stat) ? (Number(Q().stat.knb) || 0) : (hasChar && typeof o.knb === "number" ? o.knb : null));
+      : (hasChar && typeof o.knb === "number" ? o.knb : null);
     if (snap && typeof snap.freeLeft === "number" && snap.freeLeft > 0) {
       const freeRes = await this._post(url, baseBody, false);
       if (freeRes && freeRes.ok) return Object.assign({ usedPay: false }, freeRes);

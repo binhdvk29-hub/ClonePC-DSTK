@@ -37,7 +37,21 @@ test('PC and Android patchers use bare IIFE localRewardAction/localTradePost/loc
     assert.ok(src.includes('_waitTownAndIdle: async function'), `${label} must include _waitTownAndIdle`);
     assert.ok(src.includes('INSUFFICIENT_KNB') && src.includes('NO_PAID_RUNS'), `${label} must report INSUFFICIENT_KNB and NO_PAID_RUNS`);
   }
-  assert.ok(andGp.includes('PATCHER_CACHE_VER = "p62"'), 'Android GamePatcher must bump cache version to p62');
+  assert.ok(andGp.includes('PATCHER_CACHE_VER = "p63"'), 'Android GamePatcher must bump cache version to p63');
+  assert.ok(!pcGp.includes('Q().stat.knb'), 'PC GamePatcher must not read nonexistent Q().stat.knb');
+  assert.ok(!andGp.includes('Q().stat.knb'), 'Android GamePatcher must not read nonexistent Q().stat.knb');
+});
+
+test('__VLM_VUOT_AI__.getSnapshot reads real o.knb even when Q().stat exists without knb', async () => {
+  const bridge = loadVaBridge({
+    Q: () => ({ stat: { ktc: 5, towerBest: 500 } }),
+    o: { knb: 500, gold: 10000000, lvl: 130, inv: [], characterId: 'c1' },
+    l: { town: true, life: 1000, maxLife: 1000 },
+    m0: 0
+  });
+  const snap = await bridge.getSnapshot();
+  assert.equal(snap.ok, true);
+  assert.equal(snap.knb, 500);
 });
 
 test('__VLM_VUOT_AI__._post returns ok:false when bare localRewardAction swallows error and returns undefined', async () => {
@@ -162,13 +176,15 @@ test('prepareVuotAiRoom(pay=true, manual=true) checks live KNB and reports exact
   assert.ok(logs.some((m) => m.includes('AccThieu')));
 });
 
-test('PC and Android UI include paid recall and paid join-by-code buttons', () => {
+test('PC and Android UI unify free/paid VA buttons into single auto-confirm flow', () => {
   const pcUi = fs.readFileSync(path.join(ROOT, 'src', 'ui', 'app.js'), 'utf8');
   const andUi = fs.readFileSync('D:\\Clier Võ Lâm Idle\\Clone P-A ĐSTK\\Android\\app\\src\\main\\assets\\ui\\app.js', 'utf8');
   for (const [label, src] of [['PC', pcUi], ['Android', andUi]]) {
-    assert.ok(src.includes('id="vaBtnRecallPaid"'), `${label} missing vaBtnRecallPaid`);
-    assert.ok(src.includes('id="vaBtnJoinCodePaid"'), `${label} missing vaBtnJoinCodePaid`);
-    assert.ok(src.includes("bindRecallBtn('vaBtnRecallPaid', true)"), `${label} missing paid recall handler`);
-    assert.ok(src.includes("bindJoinCodeBtn('vaBtnJoinCodePaid', true)"), `${label} missing paid join-code handler`);
+    assert.ok(!src.includes('id="vaBtnPreparePaid"'), `${label} must remove separate vaBtnPreparePaid`);
+    assert.ok(!src.includes('id="vaBtnRecallPaid"'), `${label} must remove separate vaBtnRecallPaid`);
+    assert.ok(!src.includes('id="vaBtnJoinCodePaid"'), `${label} must remove separate vaBtnJoinCodePaid`);
+    assert.ok(src.includes("api('/api/vuotai/prepare', 'POST', { pay: true })"), `${label} prepare must auto-confirm paid`);
+    assert.ok(src.includes("api('/api/vuotai/recall', 'POST', { pay: true })"), `${label} recall must auto-confirm paid`);
+    assert.ok(src.includes("api('/api/vuotai/join-code', 'POST', { code, pay: true })"), `${label} join-code must auto-confirm paid`);
   }
 });

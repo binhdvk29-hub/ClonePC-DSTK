@@ -5900,6 +5900,7 @@ export class Coordinator extends EventEmitter {
       return { ok: false, error: errMsg, detail: openRes };
     }
 
+    let anyUsedPay = Boolean(openRes?.usedPay);
     const others = memberIds.filter((id) => id !== leaderId);
     this.vuotAiState = {
       ...this.vuotAiState,
@@ -5908,7 +5909,7 @@ export class Coordinator extends EventEmitter {
       code,
       stage: 0,
       mode: '',
-      pay: Boolean(pay),
+      pay: anyUsedPay,
       leaderId,
       memberIds,
       startedAt: Date.now(),
@@ -5919,7 +5920,7 @@ export class Coordinator extends EventEmitter {
       readyNotifiedCode: '',
       stepText: `3/3 Mã phòng ${code} — đang cho ${others.length} acc phụ tự điền mã vào phòng...`
     };
-    this._log(leaderId, `⛩️ Đã mở phòng chờ Vượt Ải mã ${code} (${memberIds.length} thành viên, ${pay ? '100 Kim' : 'miễn phí'})`);
+    this._log(leaderId, `⛩️ Đã mở phòng chờ Vượt Ải mã ${code} (${memberIds.length} thành viên, ${anyUsedPay ? '100 Kim' : 'miễn phí'})`);
     this._emitState();
 
     const failed = [];
@@ -5930,7 +5931,11 @@ export class Coordinator extends EventEmitter {
         await new Promise((r) => setTimeout(r, attempt === 1 ? (400 + Math.floor(Math.random() * 400)) : 900));
         const jr = await this._evalVuotAi(id, `window.__VLM_VUOT_AI__ ? window.__VLM_VUOT_AI__.joinRoom(${JSON.stringify(code)}, ${Boolean(pay)}) : { ok: false }`);
         const errStr = String(jr?.error || jr?.data?.error || '');
-        if (jr?.ok || /already|đã ở trong phòng|already_in_room/i.test(errStr)) { joined = true; break; }
+        if (jr?.ok || /already|đã ở trong phòng|already_in_room/i.test(errStr)) {
+          if (jr?.usedPay) anyUsedPay = true;
+          joined = true;
+          break;
+        }
         lastErr = errStr || 'unknown';
         if (this._isNonRetryableVaJoinError(jr)) break;
       }
@@ -5944,10 +5949,11 @@ export class Coordinator extends EventEmitter {
         this._log(id, `⚠️ Vào phòng ${code} thất bại: ${lastErr}`, 'warn');
       }
     }
+    this.vuotAiState.pay = anyUsedPay;
 
     const st = await this.refreshVuotAiState();
     this._startVuotAiMonitor();
-    return { ok: true, code, pay: Boolean(pay), memberIds, failed, readyCount: st.readyCount, expectedCount: st.expectedCount, readyToStart: st.readyToStart };
+    return { ok: true, code, pay: anyUsedPay, memberIds, failed, readyCount: st.readyCount, expectedCount: st.expectedCount, readyToStart: st.readyToStart };
   }
 
   async beginVuotAiBattle({ force = false } = {}) {
@@ -6185,6 +6191,7 @@ export class Coordinator extends EventEmitter {
       await new Promise((r) => setTimeout(r, 800));
     }
     let newlyJoined = 0;
+    let anyUsedPay = false;
     const failed = [];
     for (const id of toJoin) {
       const acc = this.store.getAccount(id);
@@ -6208,7 +6215,11 @@ export class Coordinator extends EventEmitter {
         await new Promise((r) => setTimeout(r, attempt === 1 ? (400 + Math.floor(Math.random() * 300)) : 900));
         const jr = await this._evalVuotAi(id, `window.__VLM_VUOT_AI__ ? window.__VLM_VUOT_AI__.joinRoom(${JSON.stringify(code)}, ${Boolean(pay)}) : { ok: false }`);
         const errStr = String(jr?.error || jr?.data?.error || '');
-        if (jr?.ok || /already|đã ở trong phòng|already_in_room/i.test(errStr)) { ok = true; break; }
+        if (jr?.ok || /already|đã ở trong phòng|already_in_room/i.test(errStr)) {
+          if (jr?.usedPay) anyUsedPay = true;
+          ok = true;
+          break;
+        }
         lastErr = errStr || 'unknown';
         if (this._isNonRetryableVaJoinError(jr)) break;
       }
@@ -6225,7 +6236,7 @@ export class Coordinator extends EventEmitter {
     this.vuotAiState.code = code;
     if (joined > 0) {
       this.vuotAiState.phase = 'lobby';
-      this.vuotAiState.pay = Boolean(pay);
+      if (anyUsedPay) this.vuotAiState.pay = true;
     }
     this.vuotAiState.running = joined > 0;
     this.vuotAiState.stepText = `Đã vào phòng ${code}: ${joined}/${onlineIds.length} acc`;
@@ -6233,7 +6244,7 @@ export class Coordinator extends EventEmitter {
     await this.refreshVuotAiState();
     if (joined > 0) this._startVuotAiMonitor();
     this._emitState();
-    return { ok: joined > 0, code, pay: Boolean(pay), joined, skipped: alreadyIn.length, total: onlineIds.length, failed };
+    return { ok: joined > 0, code, pay: anyUsedPay, joined, skipped: alreadyIn.length, total: onlineIds.length, failed };
   }
 
   async leaveVuotAiRun() {

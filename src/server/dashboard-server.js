@@ -396,7 +396,9 @@ export function createDashboardServer({ store, coordinator, shutdownToken = '', 
         return sendJson(res, r.ok ? 200 : 400, r);
       }
       if (m === 'POST' && p === '/api/hkmp-shards/send') {
-        const r = await coordinator.runHkmpShardTransfer();
+        const body = await readJsonBody(req).catch(() => ({}));
+        const mode = String(body?.mode || 'TO_MAIN').toUpperCase() === 'BY_FACTION' ? 'BY_FACTION' : 'TO_MAIN';
+        const r = await coordinator.runHkmpShardTransfer(mode);
         broadcast('state', coordinator.getDashboardSnapshot());
         return sendJson(res, r.ok ? 200 : 400, r);
       }

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs';
-import { aggregateHkmpShards, planHkmpPackBatches } from '../src/core/coordinator.js';
+import { aggregateHkmpShards, planHkmpPackBatches, resolveHkmpFactionTargets } from '../src/core/coordinator.js';
 
 function loadExtrasBridge(ctxOverrides = {}) {
   const src = fs.readFileSync(new URL('../src/inject/game-patcher.js', import.meta.url), 'utf8');
@@ -214,4 +214,37 @@ test('__VLM_EXTRAS__ HKMP bridge snapshots, packs via localEquipmentCommand, res
   assert.equal(refPack.ok, false);
   assert.equal(refPack.refused, true);
   assert.equal(refPack.error, 'Cần xác thực tài khoản');
+});
+
+test('resolveHkmpFactionTargets picks highest-level per faction (tie-break MAIN) and sendMail wraps town runner', async () => {
+  const snaps = [
+    { accountId: 'a1', username: 'u1', charName: 'VDLow', faction: 'Võ Đang', level: 112, role: 'CLONE', online: true },
+    { accountId: 'a2', username: 'u2', charName: 'VDHigh', faction: 'Võ Đang', level: 150, role: 'MAIN', online: true },
+    { accountId: 'a3', username: 'u3', charName: 'NMHigh', faction: 'Nga My', level: 129, role: 'CLONE', online: true },
+    { accountId: 'a4', username: 'u4', charName: 'NMLow', faction: 'Nga My', level: 105, role: 'CLONE', online: true },
+    { accountId: 'a5', username: 'u5', charName: 'NDOne', faction: 'Ngũ Độc', level: 119, role: 'CLONE', online: true }
+  ];
+  const map = resolveHkmpFactionTargets(snaps);
+  assert.equal(map.get('vo dang').charName, 'VDHigh');
+  assert.equal(map.get('nga my').charName, 'NMHigh');
+  assert.equal(map.get('ngu doc').charName, 'NDOne');
+
+  const agg = aggregateHkmpShards(snaps);
+  assert.equal(agg.factionRoutes.length, 3);
+
+  const runnerCalls = [];
+  const extras = loadExtrasBridge({
+    window: {
+      __VLM_TOWN_RUNNER__: {
+        run: async (fn, opts) => {
+          runnerCalls.push(opts);
+          return await fn();
+        }
+      }
+    }
+  });
+  extras.runMailMutation = async () => ({ ok: true });
+  const smRes = await extras.sendMail({ toName: 'VDHigh', itemUids: ['u1'] }, { keepInTown: true });
+  assert.equal(smRes.ok, true);
+  assert.deepEqual(runnerCalls[0], { keepInTown: true });
 });

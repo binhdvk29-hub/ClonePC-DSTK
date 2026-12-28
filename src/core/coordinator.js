@@ -4551,23 +4551,24 @@ export class Coordinator extends EventEmitter {
           const recHandle = this._getActiveHandle(recRt);
           if (!recRt || !recHandle) continue;
           try {
-            await recHandle.evaluate(
-              `(async function(){
-                if (window.__VLM_EXTRAS__ && typeof window.__VLM_EXTRAS__.claimAllMail === 'function') {
-                  return await window.__VLM_EXTRAS__.claimAllMail();
-                }
-                return { ok: false };
-              })()`,
-              true,
-              20000
-            );
             const ex = await recHandle.evaluate(
               `(async function(){
-                if (!window.__VLM_GAME_ACTIONS__ || typeof window.__VLM_GAME_ACTIONS__.exchangeGoldSets !== 'function') return { ok: false, exchanged: 0, kim: 0 };
-                return await window.__VLM_GAME_ACTIONS__.exchangeGoldSets(${setIdsJson});
+                const a = window.__VLM_GAME_ACTIONS__;
+                const x = window.__VLM_EXTRAS__;
+                const runWork = async () => {
+                  if (x && typeof x.claimAllMail === 'function') {
+                    await x.claimAllMail();
+                  }
+                  if (!a || typeof a.exchangeGoldSets !== 'function') return { ok: false, exchanged: 0, kim: 0 };
+                  return await a.exchangeGoldSets(${setIdsJson});
+                };
+                if (window.__VLM_TOWN_RUNNER__ && typeof window.__VLM_TOWN_RUNNER__.run === 'function') {
+                  return await window.__VLM_TOWN_RUNNER__.run(runWork, { maxWaitMs: 12000 });
+                }
+                return await runWork();
               })()`,
               true,
-              25000
+              35000
             );
             if (ex && ex.exchanged > 0) {
               exchanged += Number(ex.exchanged) || 0;
@@ -4870,12 +4871,23 @@ export class Coordinator extends EventEmitter {
       : ['kim_phong', 'thien_hoang', 'dinh_quoc'];
     try {
       const res = await handle.evaluate(
-        `(async () => { const a = window.__VLM_GAME_ACTIONS__; if (!a || typeof a.exchangeGoldSets !== 'function') return { ok: false, error: 'Chưa sẵn sàng API Thu Hồi Sứ' }; return await a.exchangeGoldSets(${JSON.stringify(setIds)}); })()`,
+        `(async () => {
+          const a = window.__VLM_GAME_ACTIONS__;
+          if (!a || typeof a.exchangeGoldSets !== 'function') return { ok: false, error: 'Chưa sẵn sàng API Thu Hồi Sứ' };
+          const work = () => a.exchangeGoldSets(${JSON.stringify(setIds)});
+          if (window.__VLM_TOWN_RUNNER__ && typeof window.__VLM_TOWN_RUNNER__.run === 'function') {
+            return await window.__VLM_TOWN_RUNNER__.run(work, { maxWaitMs: 12000 });
+          }
+          return await work();
+        })()`,
         true,
-        25000
+        35000
       );
       if (res && res.exchanged > 0) {
         this._log(accountId, `👑 [Thu Hồi Sứ] ${acc.charName || acc.username}: đổi ${res.exchanged} bộ (${(res.sets || []).join(', ')}) → +${res.kim} KNB qua Thư (${res.used}/${res.daily})`, 'success');
+      } else if (res && ((res.errors && res.errors.length) || res.reason)) {
+        const detail = (res.errors && res.errors.length) ? res.errors.join('; ') : res.reason;
+        this._log(accountId, `⚠️ [Thu Hồi Sứ] ${acc.charName || acc.username}: chưa đổi được bộ (${detail})`, 'warn');
       }
       return res || { ok: false, error: 'Không có phản hồi' };
     } catch (e) {

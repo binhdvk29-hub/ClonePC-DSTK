@@ -1002,7 +1002,7 @@ test('leaveTown exits town cleanly and selectZone blocks map-start in town under
   assert.equal(onCalls, 0);
 
   // Ready in town -> leaveTown calls en()
-  assert.deepEqual({ ...actions.leaveTown() }, { ok: true, left: true });
+  assert.deepEqual({ ...actions.leaveTown() }, { ok: true, left: true, promise: null });
   assert.equal(enCalls, 1);
 
   // Not in town -> leaveTown is a no-op

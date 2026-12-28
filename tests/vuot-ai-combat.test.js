@@ -476,7 +476,7 @@ test('__VLM_TOWN_RUNNER__ nests without ping-pong, exits Tower, waits townReady,
   ctx.window.__VLM_GAME_ACTIONS__ = {
     isTownOnlyActive: () => true,
     isTownReady: () => ctx.l.town,
-    ensureInTownReady: async () => { events.push('goTown'); ctx.l.tower = false; ctx.l.town = true; return { ok: true, ready: true }; },
+    ensureInTownReady: async () => { events.push('goTown'); ctx.o.mode = 'farm'; ctx.l.tower = false; ctx.l.town = true; return { ok: true, ready: true }; },
     leaveTown: () => { events.push('leaveTown'); ctx.l.town = false; return { ok: true }; }
   };
   vm.createContext(ctx);
@@ -488,9 +488,25 @@ test('__VLM_TOWN_RUNNER__ nests without ping-pong, exits Tower, waits townReady,
     });
     assert.equal(ctx.l.town, true, 'inner run must NOT leave town early');
   });
-  assert.deepEqual(events, ['goTown', 'outer', 'inner', 'rg:tower']);
+  assert.deepEqual(events, ['goTown', 'outer', 'inner', 'leaveTown', 'rg:tower']);
   assert.equal(ctx.l.town, false);
   assert.equal(ctx.l.tower, true);
+});
+
+test('game-patcher blocks ph(A)/A2() during World Boss HK/VA & restores autoMap in confirmReturn', () => {
+  const gpSrc = fs.readFileSync(path.join(ROOT, 'src', 'inject', 'game-patcher.js'), 'utf8');
+  assert.ok(gpSrc.includes('wbTowerGuard'), 'missing wbTowerGuard in game-patcher.js');
+  assert.ok(gpSrc.includes('disarmTowerMode: function ()'), 'missing disarmTowerMode');
+  assert.ok(gpSrc.includes('__VLM_GOLD_SET_FAIL_CD__'), 'missing __VLM_GOLD_SET_FAIL_CD__');
+  assert.ok(gpSrc.includes('__VLM_SAVED_AUTO_MAP__'), 'missing __VLM_SAVED_AUTO_MAP__');
+  assert.ok(gpSrc.includes('finishAndExitArena: async function ()'), 'missing finishAndExitArena');
+  assert.ok(gpSrc.includes('đã nhận thưởng lần đầu đủ'), 'missing mid-climb tower cap detection');
+
+  const apSrc = fs.readFileSync(path.join(ROOT, 'src', 'inject', 'autopilot-template.js'), 'utf8');
+  assert.ok(apSrc.includes('isStaleStopped'), 'missing isStaleStopped reward blocker check');
+  assert.ok(apSrc.includes('if (inActiveBoss) {'), 'missing inActiveBoss early return guard');
+  assert.ok(apSrc.includes('vnMins >= 21 * 60 + 58 && vnMins <= 22 * 60 + 35'), 'missing 22:00 boss window');
+  assert.ok(apSrc.includes('!__townRunnerBusy && (!state.townTrip || !state.townTrip.active)'), 'watchdog must respect __townRunnerBusy');
 });
 
 test('__VLM_EXTRAS__.claimAllMail claims unclaimed mails & buildMainClaimMailScript prefers live m0 slot', async () => {

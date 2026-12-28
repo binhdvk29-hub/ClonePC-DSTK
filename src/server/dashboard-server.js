@@ -420,7 +420,7 @@ export function createDashboardServer({ store, coordinator, shutdownToken = '', 
       }
       if (m === 'POST' && p === '/api/vuotai/prepare') {
         const body = await readJsonBody(req).catch(() => ({}));
-        const r = await coordinator.prepareVuotAiRoom({ pay: Boolean(body.pay), force: Boolean(body.force) });
+        const r = await coordinator.prepareVuotAiRoom({ pay: Boolean(body.pay), force: Boolean(body.force), manual: true });
         broadcast('state', coordinator.getDashboardSnapshot());
         return sendJson(res, r.ok ? 200 : 400, r);
       }

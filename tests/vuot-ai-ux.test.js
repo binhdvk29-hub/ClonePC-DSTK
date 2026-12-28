@@ -169,7 +169,7 @@ test('All 6 POST /api/vuotai/* routes parse JSON body via readJsonBody (no readB
 
     assert.deepEqual(calls, [
       ['start', { pay: true, force: false }],
-      ['prepare', { pay: false, force: true }],
+      ['prepare', { pay: false, force: true, manual: true }],
       ['begin', { force: true }],
       ['recall', { pay: false }],
       ['join-code', { code: '654321', pay: true }],

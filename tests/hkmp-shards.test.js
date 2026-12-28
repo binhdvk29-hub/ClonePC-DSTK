@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs';
-import { aggregateHkmpShards, planHkmpPackBatches, resolveHkmpFactionTargets, classifyHkmpBagPacks, isServerMailLimitError } from '../src/core/coordinator.js';
+import { aggregateHkmpShards, planHkmpPackBatches, resolveHkmpFactionTargets, classifyHkmpBagPacks, isServerMailLimitError, sortHkmpItemsByPriority } from '../src/core/coordinator.js';
 
 function loadExtrasBridge(ctxOverrides = {}) {
   const src = fs.readFileSync(new URL('../src/inject/game-patcher.js', import.meta.url), 'utf8');
@@ -408,4 +408,36 @@ test('goTown switches to farm first, __VLM_TOWN_RUNNER__ holds across keepInTown
 
   const tpl = fs.readFileSync(new URL('../src/inject/autopilot-template.js', import.meta.url), 'utf8');
   assert.ok(tpl.includes('__VLM_TOWN_HOLD_UNTIL__') && tpl.includes('__townRunnerBusy'));
+});
+
+test('sortHkmpItemsByPriority ranks craftable-now > extra-set > near-complete > sparse and coordinator uses shared sequential lock', () => {
+  const combinedMap = new Map([
+    ['Sparse', { total: 1, cost: 12 }],
+    ['Near', { total: 5, cost: 6 }],
+    ['ExtraSet', { total: 9, cost: 6 }],
+    ['CraftGap3', { total: 6, cost: 6 }],
+    ['CraftGap1', { total: 6, cost: 6 }]
+  ]);
+  const targetHaveMap = new Map([
+    ['Sparse', 0],
+    ['Near', 4],
+    ['ExtraSet', 6],
+    ['CraftGap3', 3],
+    ['CraftGap1', 5]
+  ]);
+  const sorted = sortHkmpItemsByPriority([
+    { name: 'Sparse', count: 1, cost: 12 },
+    { name: 'Near', count: 1, cost: 6 },
+    { name: 'ExtraSet', count: 3, cost: 6 },
+    { name: 'CraftGap3', count: 3, cost: 6 },
+    { name: 'CraftGap1', count: 1, cost: 6 }
+  ], { combinedMap, targetHaveMap });
+  assert.deepEqual(sorted.map((x) => x.name), ['CraftGap1', 'CraftGap3', 'ExtraSet', 'Near', 'Sparse']);
+
+  const coordSrc = fs.readFileSync(new URL('../src/core/coordinator.js', import.meta.url), 'utf8');
+  assert.ok(coordSrc.includes('this._interAccountTransferBusy = false;'));
+  assert.ok(coordSrc.includes('this._goldRebalanceBusy || this._interAccountTransferBusy'));
+  assert.ok(coordSrc.includes('this._horseShareBusy || this._interAccountTransferBusy'));
+  assert.ok(coordSrc.includes('this._hkmpShardBusy || this._interAccountTransferBusy'));
+  assert.ok(coordSrc.includes('orderedSnaps'));
 });

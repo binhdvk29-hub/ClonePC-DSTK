@@ -399,6 +399,57 @@ export function resolveHkmpFactionTargets(accountSnapshots) {
   return targets;
 }
 
+export function scoreHkmpShardPriority({ count = 0, cost = 0, targetHave = 0, combinedTotal = 0 } = {}) {
+  const c = Math.max(0, Number(cost) || 0);
+  const th = Math.max(0, Number(targetHave) || 0);
+  const ct = Math.max(th, Number(combinedTotal) || 0);
+  const cnt = Math.max(0, Number(count) || 0);
+  if (c > 0 && ct >= c && th < c) {
+    // Tier 3: combining finishes a craftable item right now; smallest remaining gap first
+    const gap = Math.max(1, c - th);
+    return 3_000_000 + Math.max(0, 100_000 - gap * 1_000) + Math.min(999, Math.floor((ct / c) * 100)) + Math.min(99, cnt) / 100;
+  }
+  if (c > 0 && ct >= c && th >= c) {
+    // Tier 2: target already has enough for 1 set; prioritize building the next set
+    const nextPct = Math.min(99, Math.floor(((ct % c) / c) * 100));
+    return 2_000_000 + nextPct * 1_000 + Math.min(999, cnt);
+  }
+  if (c > 0 && ct < c) {
+    // Tier 1: approaching craftable; higher completion ratio first, then smaller remaining gap
+    const pct = Math.min(999, Math.floor((ct / c) * 1000));
+    const rem = Math.max(0, c - ct);
+    return 1_000_000 + pct * 1_000 + Math.max(0, 999 - Math.min(999, rem)) + Math.min(99, cnt) / 100;
+  }
+  // Tier 0: unknown cost / loose shard
+  return Math.min(999_999, cnt);
+}
+
+export function sortHkmpItemsByPriority(items, { combinedMap = new Map(), targetHaveMap = new Map() } = {}) {
+  const list = Array.isArray(items) ? items.slice() : [];
+  return list.sort((a, b) => {
+    const nmA = String(a?.name || '').trim();
+    const nmB = String(b?.name || '').trim();
+    const infoA = combinedMap.get(nmA) || {};
+    const infoB = combinedMap.get(nmB) || {};
+    const sA = scoreHkmpShardPriority({
+      count: Number(a?.count) || 0,
+      cost: Math.max(Number(a?.cost) || 0, Number(infoA.cost) || 0),
+      targetHave: targetHaveMap.get(nmA) || 0,
+      combinedTotal: infoA.total || (Number(a?.count) || 0)
+    });
+    const sB = scoreHkmpShardPriority({
+      count: Number(b?.count) || 0,
+      cost: Math.max(Number(b?.cost) || 0, Number(infoB.cost) || 0),
+      targetHave: targetHaveMap.get(nmB) || 0,
+      combinedTotal: infoB.total || (Number(b?.count) || 0)
+    });
+    if (sB !== sA) return sB - sA;
+    const cDiff = (Number(b?.count) || 0) - (Number(a?.count) || 0);
+    if (cDiff !== 0) return cDiff;
+    return nmA.localeCompare(nmB, 'vi');
+  });
+}
+
 export function isServerMailLimitError(errStr) {
   const norm = normHkmpFactionKey(errStr);
   if (!norm) return false;
@@ -741,6 +792,8 @@ export class Coordinator extends EventEmitter {
     this._horseShareBusy = false;
     this._hkmpShardReport = null;
     this._hkmpShardBusy = false;
+    // Shared sequential lock so HKMP, Gold, Horse & HKC never run concurrently across tabs
+    this._interAccountTransferBusy = false;
 
     // Runtime state per accountId
     this.workers = new Map();
@@ -4262,7 +4315,7 @@ export class Coordinator extends EventEmitter {
   }
 
   async _maybeRunGoldRebalance() {
-    if (this._goldRebalanceBusy) return;
+    if (this._goldRebalanceBusy || this._interAccountTransferBusy) return;
     const settings = this.store.getSettings();
     if (!settings.goldRebalanceEnabled) return;
     const now = Date.now();
@@ -4345,6 +4398,7 @@ export class Coordinator extends EventEmitter {
     if (!toName) return;
 
     this._goldRebalanceBusy = true;
+    this._interAccountTransferBusy = true;
     donor.rt.transferInProgress = true;
     try {
       const payloadJson = JSON.stringify({ toName, itemUids: [], gold: Math.round(sendVan * 10000), knb: 0, note });
@@ -4364,6 +4418,7 @@ export class Coordinator extends EventEmitter {
           `💰 [Luân chuyển Vạn] ${donor.acc.username} → ${recipient.acc.username} (${toName}): +${sendVan.toLocaleString('vi-VN')} vạn (acc nhận: ${recipient.rt.gold.toLocaleString('vi-VN')} vạn)`,
           'success'
         );
+        await new Promise((r) => setTimeout(r, 3500));
       } else {
         this._log(
           donor.acc.id,
@@ -4376,11 +4431,12 @@ export class Coordinator extends EventEmitter {
     } finally {
       donor.rt.transferInProgress = false;
       this._goldRebalanceBusy = false;
+      this._interAccountTransferBusy = false;
     }
   }
 
   async _maybeRunGoldSetShare({ manual = false } = {}) {
-    if (this._goldSetShareBusy) return { ok: false, sent: 0, exchanged: 0, kim: 0, reason: 'busy' };
+    if (this._goldSetShareBusy || this._interAccountTransferBusy) return { ok: false, sent: 0, exchanged: 0, kim: 0, reason: 'busy' };
     const settings = this.store.getSettings();
     if (!manual && !settings.goldSetShareEnabled) return { ok: true, sent: 0, exchanged: 0, kim: 0, reason: 'disabled' };
     const now = Date.now();
@@ -4396,6 +4452,7 @@ export class Coordinator extends EventEmitter {
     if (running.length < 2) return { ok: true, sent: 0, exchanged: 0, kim: 0, reason: 'need_2_running' };
 
     this._goldSetShareBusy = true;
+    this._interAccountTransferBusy = true;
     try {
       const snaps = [];
       const enabledSets = new Set();
@@ -4480,6 +4537,7 @@ export class Coordinator extends EventEmitter {
         } finally {
           donorRt.transferInProgress = false;
         }
+        await new Promise((r) => setTimeout(r, 2200));
       }
 
       let exchanged = 0;
@@ -4523,11 +4581,12 @@ export class Coordinator extends EventEmitter {
       return { ok: true, sent, exchanged, kim, transfers: plan.length };
     } finally {
       this._goldSetShareBusy = false;
+      this._interAccountTransferBusy = false;
     }
   }
 
   async _maybeRunHorseShare({ manual = false } = {}) {
-    if (this._horseShareBusy) return { ok: false, sent: 0, opened: 0, sold: 0, reason: 'busy' };
+    if (this._horseShareBusy || this._interAccountTransferBusy) return { ok: false, sent: 0, opened: 0, sold: 0, reason: 'busy' };
     const settings = this.store.getSettings();
     if (!manual && !settings.horseShareEnabled) return { ok: true, sent: 0, opened: 0, sold: 0, reason: 'disabled' };
     const now = Date.now();
@@ -4545,6 +4604,7 @@ export class Coordinator extends EventEmitter {
     if (running.length < 2 && !settings.horseAutoOpenChests) return { ok: true, sent: 0, opened: 0, sold: 0, reason: 'need_2_running' };
 
     this._horseShareBusy = true;
+    this._interAccountTransferBusy = true;
     try {
       let opened = 0;
       const snapshots = [];
@@ -4564,6 +4624,7 @@ export class Coordinator extends EventEmitter {
               opened += got;
               this._log(acc.id, `🎁 [Chia Ngựa] ${acc.username}: mở ${got} Rương Ngựa`, 'success');
             }
+            await new Promise((r) => setTimeout(r, 2000));
           }
           const snap = await handle.evaluate(
             `(async function(){
@@ -4651,6 +4712,7 @@ export class Coordinator extends EventEmitter {
         } finally {
           donorRt.transferInProgress = false;
         }
+        await new Promise((r) => setTimeout(r, 2200));
       }
 
       if (recipientIdsToClaim.size > 0) {
@@ -4694,6 +4756,7 @@ export class Coordinator extends EventEmitter {
               this._log(entry.accountId, `🪙 [Chia Ngựa] ${entry.username}: bán ${cnt} ngựa dư (toàn dàn đã đủ): ${names}`, 'success');
             }
           } catch {}
+          await new Promise((r) => setTimeout(r, 2000));
         }
       }
 
@@ -4704,6 +4767,7 @@ export class Coordinator extends EventEmitter {
       return { ok: true, sent, opened, sold };
     } finally {
       this._horseShareBusy = false;
+      this._interAccountTransferBusy = false;
     }
   }
 
@@ -4827,74 +4891,87 @@ export class Coordinator extends EventEmitter {
   }
 
   async unpackMainHkmpShards() {
-    const allAccounts = this.store.listAccounts();
-    const snaps = await this._collectHkmpShardSnapshots();
-    const mainAcc = allAccounts.find((a) => a.role === 'MAIN') || null;
-    const mainRt = mainAcc ? this.workers.get(mainAcc.id) : null;
-    const mainCharName = String(mainRt?.charName || mainAcc?.charName || '').trim();
-    const factionTargetMap = resolveHkmpFactionTargets(snaps);
-    let claimed = 0;
-    let unpackedPacks = 0;
-    let unpackedShards = 0;
-    for (const acc of allAccounts) {
-      const rt = this.workers.get(acc.id);
-      const handle = this._getActiveHandle(rt);
-      if (!rt || !handle) continue;
-      for (let round = 0; round < 3; round++) {
-        try {
-          const cr = await handle.evaluate(
-            `(async function(){
-              if (window.__VLM_EXTRAS__ && typeof window.__VLM_EXTRAS__.claimAllMail === 'function') {
-                return await window.__VLM_EXTRAS__.claimAllMail({ maxPerCall: 20, keepInTown: true, skipChores: true });
-              }
-              return await (${buildMainClaimMailScript({ humanize: false, maxPerCall: 20 })});
-            })()`,
-            true,
-            35000
-          );
-          const got = Number(cr?.claimed) || 0;
-          claimed += got;
-          if (got < 20) break;
-        } catch {
-          break;
-        }
-      }
-      if (acc.role === 'MAIN') {
-        const ur = await this._unpackMainHkmpShardsOnPage(acc, rt, { keepInTown: false, skipChores: true });
-        unpackedPacks += Number(ur.unpackedPacks) || 0;
-        unpackedShards += Number(ur.unpackedShards) || 0;
-      } else {
-        const freshSnap = await handle.evaluate(
-          `(async function(){
-            if (!window.__VLM_EXTRAS__ || typeof window.__VLM_EXTRAS__.getHkmpShardSnapshot !== 'function') return { ok: false };
-            return await window.__VLM_EXTRAS__.getHkmpShardSnapshot();
-          })()`,
-          true,
-          15000
-        ).catch(() => null);
-        if (freshSnap && freshSnap.ok) {
-          const cls = classifyHkmpBagPacks(
-            { ...freshSnap, accountId: acc.id, role: acc.role },
-            { mode: 'BY_FACTION', mainAccountId: mainAcc?.id || '', mainCharName, factionTargetMap }
-          );
-          const selfUids = cls.toUnpackSelf.map((p) => p.uid);
-          if (selfUids.length > 0) {
-            const ur = await this._unpackMainHkmpShardsOnPage(acc, rt, { uids: selfUids, keepInTown: false, skipChores: true });
-            unpackedPacks += Number(ur.unpackedPacks) || 0;
-            unpackedShards += Number(ur.unpackedShards) || 0;
+    if (this._hkmpShardBusy || this._interAccountTransferBusy) {
+      return { ok: false, error: 'Đang xử lý luân chuyển tài nguyên liên tài khoản, vui lòng chờ lượt hiện tại hoàn tất...' };
+    }
+    this._hkmpShardBusy = true;
+    this._interAccountTransferBusy = true;
+    try {
+      const allAccounts = this.store.listAccounts();
+      const snaps = await this._collectHkmpShardSnapshots();
+      const mainAcc = allAccounts.find((a) => a.role === 'MAIN') || null;
+      const mainRt = mainAcc ? this.workers.get(mainAcc.id) : null;
+      const mainCharName = String(mainRt?.charName || mainAcc?.charName || '').trim();
+      const factionTargetMap = resolveHkmpFactionTargets(snaps);
+      let claimed = 0;
+      let unpackedPacks = 0;
+      let unpackedShards = 0;
+      for (const acc of allAccounts) {
+        const rt = this.workers.get(acc.id);
+        const handle = this._getActiveHandle(rt);
+        if (!rt || !handle) continue;
+        for (let round = 0; round < 3; round++) {
+          try {
+            const cr = await handle.evaluate(
+              `(async function(){
+                if (window.__VLM_EXTRAS__ && typeof window.__VLM_EXTRAS__.claimAllMail === 'function') {
+                  return await window.__VLM_EXTRAS__.claimAllMail({ maxPerCall: 20, keepInTown: true, skipChores: true });
+                }
+                return await (${buildMainClaimMailScript({ humanize: false, maxPerCall: 20 })});
+              })()`,
+              true,
+              35000
+            );
+            const got = Number(cr?.claimed) || 0;
+            claimed += got;
+            if (got < 20) break;
+          } catch {
+            break;
           }
         }
+        if (acc.role === 'MAIN') {
+          const ur = await this._unpackMainHkmpShardsOnPage(acc, rt, { keepInTown: false, skipChores: true });
+          unpackedPacks += Number(ur.unpackedPacks) || 0;
+          unpackedShards += Number(ur.unpackedShards) || 0;
+        } else {
+          const freshSnap = await handle.evaluate(
+            `(async function(){
+              if (!window.__VLM_EXTRAS__ || typeof window.__VLM_EXTRAS__.getHkmpShardSnapshot !== 'function') return { ok: false };
+              return await window.__VLM_EXTRAS__.getHkmpShardSnapshot();
+            })()`,
+            true,
+            15000
+          ).catch(() => null);
+          if (freshSnap && freshSnap.ok) {
+            const cls = classifyHkmpBagPacks(
+              { ...freshSnap, accountId: acc.id, role: acc.role },
+              { mode: 'BY_FACTION', mainAccountId: mainAcc?.id || '', mainCharName, factionTargetMap }
+            );
+            const selfUids = cls.toUnpackSelf.map((p) => p.uid);
+            if (selfUids.length > 0) {
+              const ur = await this._unpackMainHkmpShardsOnPage(acc, rt, { uids: selfUids, keepInTown: false, skipChores: true });
+              unpackedPacks += Number(ur.unpackedPacks) || 0;
+              unpackedShards += Number(ur.unpackedShards) || 0;
+            }
+          }
+        }
+        await new Promise((r) => setTimeout(r, 2000));
       }
+      if (claimed > 0 || unpackedPacks > 0) {
+        this._log(null, `📬 [Mảnh HKMP] Đã nhận ${claimed} thư & mở ${unpackedPacks} gói (+${unpackedShards} mảnh)`, 'success');
+      }
+      const report = await this.scanHkmpShards();
+      return { ok: true, claimed, unpackedPacks, unpackedShards, report };
+    } finally {
+      this._hkmpShardBusy = false;
+      this._interAccountTransferBusy = false;
     }
-    if (claimed > 0 || unpackedPacks > 0) {
-      this._log(null, `📬 [Mảnh HKMP] Đã nhận ${claimed} thư & mở ${unpackedPacks} gói (+${unpackedShards} mảnh)`, 'success');
-    }
-    const report = await this.scanHkmpShards();
-    return { ok: true, claimed, unpackedPacks, unpackedShards, report };
   }
 
   async runHkmpShardTransfer(mode = 'TO_MAIN') {
-    if (this._hkmpShardBusy) return { ok: false, error: 'Đang xử lý gom mảnh HKMP...' };
+    if (this._hkmpShardBusy || this._interAccountTransferBusy) {
+      return { ok: false, error: 'Đang xử lý luân chuyển tài nguyên liên tài khoản, vui lòng chờ lượt hiện tại hoàn tất...' };
+    }
     const transferMode = String(mode || 'TO_MAIN').toUpperCase() === 'BY_FACTION' ? 'BY_FACTION' : 'TO_MAIN';
     const allAccounts = this.store.listAccounts();
     const mainAcc = allAccounts.find((a) => a.role === 'MAIN') || null;
@@ -4909,9 +4986,30 @@ export class Coordinator extends EventEmitter {
     }
 
     this._hkmpShardBusy = true;
+    this._interAccountTransferBusy = true;
     try {
       const snaps = await this._collectHkmpShardSnapshots();
       const factionTargetMap = resolveHkmpFactionTargets(snaps);
+      // Precompute combined totals & per-target owned counts for craft-priority sorting (near/craftable first!)
+      const combinedMap = new Map();
+      const targetHaveByChar = new Map();
+      for (const s of snaps) {
+        if (!s || !s.online) continue;
+        const cName = String(s.charName || '').trim();
+        if (cName && !targetHaveByChar.has(cName)) targetHaveByChar.set(cName, new Map());
+        const haveMap = cName ? targetHaveByChar.get(cName) : null;
+        for (const it of [...(s.shards || []), ...(s.packed || [])]) {
+          const nm = String(it?.name || '').trim();
+          const cnt = Math.max(0, Math.floor(Number(it?.count) || 0));
+          const cost = Math.max(0, Number(it?.cost) || 0);
+          if (!nm || cnt <= 0) continue;
+          const prev = combinedMap.get(nm) || { total: 0, cost: 0 };
+          prev.total += cnt;
+          if (!prev.cost && cost) prev.cost = cost;
+          combinedMap.set(nm, prev);
+          if (haveMap) haveMap.set(nm, (haveMap.get(nm) || 0) + cnt);
+        }
+      }
       let sentPacks = 0;
       let sentShards = 0;
       let sentMails = 0;
@@ -4971,7 +5069,28 @@ export class Coordinator extends EventEmitter {
         );
       };
 
-      for (const snap of snaps) {
+      const scoreOutgoingSnap = (s) => {
+        if (!s || !s.online) return -1;
+        let best = 0;
+        for (const it of [...(s.shards || []), ...(s.packed || [])]) {
+          const t = pickTargetForItem(s, it?.faction);
+          if (!t) continue;
+          const nm = String(it?.name || '').trim();
+          const info = combinedMap.get(nm) || {};
+          const thMap = targetHaveByChar.get(t.charName) || new Map();
+          const sc = scoreHkmpShardPriority({
+            count: Number(it?.count) || 0,
+            cost: Math.max(Number(it?.cost) || 0, Number(info.cost) || 0),
+            targetHave: thMap.get(nm) || 0,
+            combinedTotal: info.total || (Number(it?.count) || 0)
+          });
+          if (sc > best) best = sc;
+        }
+        return best;
+      };
+      const orderedSnaps = snaps.slice().sort((a, b) => scoreOutgoingSnap(b) - scoreOutgoingSnap(a));
+
+      for (const snap of orderedSnaps) {
         if (!snap.online) continue;
         if ((!snap.shards || snap.shards.length === 0) && (!snap.packed || snap.packed.length === 0)) continue;
 
@@ -5057,7 +5176,19 @@ export class Coordinator extends EventEmitter {
           if (batchSize === 0 && freeAfterPre >= 1) batchSize = 1;
 
           let preSentIdx = 0;
-          const packedTargetGroups = Array.from(packedByTarget.values());
+          const packedTargetGroups = Array.from(packedByTarget.values()).map((g) => {
+            const thMap = targetHaveByChar.get(g.target.charName) || new Map();
+            return { ...g, items: sortHkmpItemsByPriority(g.items, { combinedMap, targetHaveMap: thMap }) };
+          });
+          const topGroupScore = (g) => {
+            const first = g.items[0];
+            if (!first) return 0;
+            const nm = String(first.name || '').trim();
+            const info = combinedMap.get(nm) || {};
+            const thMap = targetHaveByChar.get(g.target.charName) || new Map();
+            return scoreHkmpShardPriority({ count: Number(first.count) || 0, cost: Math.max(Number(first.cost) || 0, Number(info.cost) || 0), targetHave: thMap.get(nm) || 0, combinedTotal: info.total || 0 });
+          };
+          packedTargetGroups.sort((a, b) => topGroupScore(b) - topGroupScore(a));
           const willPackAfter = allTargetShards.length > 0 && !snap.packRefused && batchSize > 0;
           for (let pgi = 0; pgi < packedTargetGroups.length; pgi++) {
             const g = packedTargetGroups[pgi];
@@ -5094,7 +5225,7 @@ export class Coordinator extends EventEmitter {
                 }
                 break;
               }
-              await new Promise((r) => setTimeout(r, 1200));
+              await new Promise((r) => setTimeout(r, 1800));
             }
           }
 
@@ -5106,7 +5237,13 @@ export class Coordinator extends EventEmitter {
             skipped.push({ username: snap.username, reason: 'bag_full' });
             this._log(snap.accountId, `⚠️ [Mảnh HKMP] ${snap.username} hành trang đầy, không thể đóng gói`, 'warn');
           } else if (remTargetShards.length > 0 && !snap.packRefused && batchSize > 0 && !cappedSenders.has(snap.accountId)) {
-            const targetGroups = Array.from(shardsByTarget.values()).filter((g) => !cappedTargets.has(normHkmpFactionKey(g.target.charName)));
+            const targetGroups = Array.from(shardsByTarget.values())
+              .filter((g) => !cappedTargets.has(normHkmpFactionKey(g.target.charName)))
+              .map((g) => {
+                const thMap = targetHaveByChar.get(g.target.charName) || new Map();
+                return { ...g, items: sortHkmpItemsByPriority(g.items, { combinedMap, targetHaveMap: thMap }) };
+              })
+              .sort((a, b) => topGroupScore(b) - topGroupScore(a));
             for (let gi = 0; gi < targetGroups.length; gi++) {
               const g = targetGroups[gi];
               const tKey = normHkmpFactionKey(g.target.charName);
@@ -5155,7 +5292,7 @@ export class Coordinator extends EventEmitter {
                   skipped.push({ username: snap.username, reason: packRes.error });
                   break;
                 }
-                await new Promise((r) => setTimeout(r, 1200));
+                await new Promise((r) => setTimeout(r, 1800));
               }
             }
           }
@@ -5184,10 +5321,11 @@ export class Coordinator extends EventEmitter {
           const destStr = Array.from(sentTargets).join(', ') || mainCharName;
           this._log(snap.accountId, `👑 [Mảnh HKMP] ${snap.username} → ${destStr}: đã gửi ${accSentPacks} gói (${accSentShards} mảnh)`, 'success');
         }
+        await new Promise((r) => setTimeout(r, 2500));
       }
 
       if (recipientIds.size > 0) {
-        if (sentMails > 0) await new Promise((r) => setTimeout(r, 2500));
+        if (sentMails > 0) await new Promise((r) => setTimeout(r, 3000));
         for (const recId of recipientIds) {
           const recAcc = allAccounts.find((a) => a.id === recId);
           const recRt = this.workers.get(recId);
@@ -5231,6 +5369,7 @@ export class Coordinator extends EventEmitter {
               unpackedShards += Number(ur.unpackedShards) || 0;
             }
           }
+          await new Promise((r) => setTimeout(r, 2000));
         }
       }
 
@@ -5249,6 +5388,7 @@ export class Coordinator extends EventEmitter {
       };
     } finally {
       this._hkmpShardBusy = false;
+      this._interAccountTransferBusy = false;
     }
   }
 

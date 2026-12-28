@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs';
-import { aggregateHkmpShards, planHkmpPackBatches, resolveHkmpFactionTargets } from '../src/core/coordinator.js';
+import { aggregateHkmpShards, planHkmpPackBatches, resolveHkmpFactionTargets, classifyHkmpBagPacks } from '../src/core/coordinator.js';
 
 function loadExtrasBridge(ctxOverrides = {}) {
   const src = fs.readFileSync(new URL('../src/inject/game-patcher.js', import.meta.url), 'utf8');
@@ -243,8 +243,107 @@ test('resolveHkmpFactionTargets picks highest-level per faction (tie-break MAIN)
       }
     }
   });
-  extras.runMailMutation = async () => ({ ok: true });
-  const smRes = await extras.sendMail({ toName: 'VDHigh', itemUids: ['u1'] }, { keepInTown: true });
+  let sentPayload = null;
+  extras.runMailMutation = async (_url, payload) => { sentPayload = payload; return { ok: true }; };
+  const smRes = await extras.sendMail({ toName: 'VDHigh', itemUids: ['42', 77, 'bad'] }, { keepInTown: true });
   assert.equal(smRes.ok, true);
-  assert.deepEqual(runnerCalls[0], { keepInTown: true });
+  assert.deepEqual(sentPayload.itemUids, [42, 77]);
+  assert.deepEqual({ ...runnerCalls[0] }, { skipChores: true, keepInTown: true });
+});
+
+test('classifyHkmpBagPacks handles self-unpack, direct send, locked unpack->repack->send, and refusal guard', () => {
+  const fMap = resolveHkmpFactionTargets([
+    { accountId: 'main', charName: 'VDMain', faction: 'Võ Đang', level: 150, role: 'MAIN', online: true },
+    { accountId: 'nm', charName: 'NMHigh', faction: 'Nga My', level: 130, role: 'CLONE', online: true }
+  ]);
+  const snap = {
+    accountId: 'nm',
+    role: 'CLONE',
+    packRefused: '',
+    packed: [
+      { uid: 1, name: 'Goi NM Khoa', faction: 'Nga My', count: 3, locked: true },
+      { uid: 2, name: 'Goi VD Mo', faction: 'Võ Đang', count: 4, locked: false },
+      { uid: 3, name: 'Goi VD Khoa', faction: 'Võ Đang', count: 5, locked: true }
+    ]
+  };
+  const cls = classifyHkmpBagPacks(snap, { mode: 'BY_FACTION', mainAccountId: 'main', mainCharName: 'VDMain', factionTargetMap: fMap });
+  assert.equal(cls.toUnpackSelf.length, 1);
+  assert.equal(cls.toUnpackSelf[0].uid, 1);
+  assert.equal(cls.toSendDirect.length, 1);
+  assert.equal(cls.toSendDirect[0].item.uid, 2);
+  assert.equal(cls.toUnlockRepack.length, 1);
+  assert.equal(cls.toUnlockRepack[0].item.uid, 3);
+  assert.equal(cls.blockedLocked.length, 0);
+
+  const blocked = classifyHkmpBagPacks({ ...snap, packRefused: 'refused' }, { mode: 'BY_FACTION', mainAccountId: 'main', mainCharName: 'VDMain', factionTargetMap: fMap });
+  assert.equal(blocked.toUnlockRepack.length, 0);
+  assert.equal(blocked.blockedLocked.length, 1);
+  assert.equal(blocked.blockedLocked[0].reason, 'refused');
+});
+
+test('unpackHkmpShards opens locked packs by uid filter and runTownChores respects caps & VA guard', async () => {
+  const shardBag = {};
+  const o = {
+    name: 'TestNM',
+    fac: 'tm',
+    uid: 200,
+    inv: [
+      { uid: 101, d: 99, lock: true, pack: { k: 'shard', n: 'Chân Vũ Thất Tiệt', c: 4 } },
+      { uid: 102, d: 99, lock: false, pack: { k: 'shard', n: 'Băng Hàn Đơn Chỉ', c: 2 } }
+    ]
+  };
+  let mergedCalled = 0;
+  let soldCalled = 0;
+  let chestCalled = 0;
+  const booksUsed = [];
+  const miscBag = { rngua: 2, vlmt: 2, ttk: 1 };
+  const extras = loadExtrasBridge({
+    o,
+    m0: 0,
+    l: { town: true },
+    document: { getElementById: () => null },
+    N: (k, name) => (k === 'shard' ? (shardBag[name] || 0) : 0),
+    E4: (k) => miscBag[k] || 0,
+    Bt: () => true,
+    O4: (k) => k === 'vlmt', // ttk already maxed -> must skip!
+    C7: (k) => { booksUsed.push(k); miscBag[k]--; },
+    stackMergeSavings: () => 2,
+    stackMergeRun: () => { mergedCalled++; },
+    w9: (it) => {
+      const idx = o.inv.indexOf(it);
+      if (idx < 0) return { ok: false };
+      o.inv.splice(idx, 1);
+      shardBag[it.pack.n] = (shardBag[it.pack.n] || 0) + it.pack.c;
+      return { ok: true };
+    },
+    window: {
+      __VLM_TOWN_CHORES_POLICY__: { isMain: false, allowUnpackHkmp: true, skipCats: [] },
+      __VLM_GAME_ACTIONS__: { sellTownTrash: async () => { soldCalled++; return { ok: true, sold: 3 }; } }
+    }
+  });
+  extras.openHorseChests = async () => { chestCalled++; return { ok: true, opened: 2 }; };
+
+  const snap = await extras.getHkmpShardSnapshot();
+  assert.equal(snap.packed.length, 2);
+  assert.equal(snap.packed[0].uid, 101);
+  assert.equal(snap.packed[0].locked, true);
+
+  // Unpack only locked uid 101, keep 102 intact
+  const ur = await extras.unpackHkmpShards({ uids: [101] });
+  assert.equal(ur.unpackedPacks, 1);
+  assert.equal(ur.items[0].uid, 101);
+  assert.equal(ur.items[0].wasLocked, true);
+  assert.equal(o.inv.length, 1);
+  assert.equal(o.inv[0].uid, 102);
+
+  // runTownChores runs all 5 steps and unpacks matching faction (tm -> Băng Hàn Đơn Chỉ)
+  const cr = await extras.runTownChores({ force: true });
+  assert.equal(cr.ok, true);
+  assert.equal(mergedCalled, 1);
+  assert.equal(soldCalled, 1);
+  assert.equal(cr.unpackedPacks, 1);
+  assert.equal(chestCalled, 1);
+  assert.deepEqual(booksUsed, ['vlmt', 'vlmt']);
+  assert.equal(cr.usedVlmt, 2);
+  assert.equal(cr.usedTtk, 0);
 });

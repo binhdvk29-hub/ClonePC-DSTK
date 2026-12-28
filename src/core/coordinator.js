@@ -2341,6 +2341,19 @@ export class Coordinator extends EventEmitter {
     }, 300);
   }
 
+  _isProtectedBattle(rt, settings = null) {
+    const cfg = settings || this.store.getSettings();
+    const activeBossWin = cfg.bossHkSchedulerEnabled !== false &&
+      getBossHkWindow(Date.now(), { prepMinutes: cfg.bossHkPrepMinutes || 3, durationMinutes: BOSS_HK_DURATION_MIN }).active;
+    return Boolean(
+      rt?.telemetry?.inVuotAi ||
+      rt?.telemetry?.vaPreparing ||
+      rt?.telemetry?.inWorldBossArena ||
+      this.vuotAiState?.running ||
+      activeBossWin
+    );
+  }
+
   async _pollWorker(accountId) {
     const acc = this.store.getAccount(accountId);
     const rt = this._getRuntime(accountId);
@@ -2397,6 +2410,8 @@ export class Coordinator extends EventEmitter {
         rt.status = 'RUNNING';
         rt.loadingSince = null;
         rt.retryingSince = null;
+        rt.loadingReloadStreak = 0;
+        rt.retryingReloadStreak = 0;
         rt.proxyFailStreak = 0;
         rt.proxyDead = false;
         if (!rt.lastTelemetryAt) rt.lastTelemetryAt = Date.now();
@@ -2447,8 +2462,12 @@ export class Coordinator extends EventEmitter {
             ? Date.now() >= rt.nextTransferAt
             : (!rt.lastTransferAt || (Date.now() - rt.lastTransferAt >= intervalMs));
           if (due) {
-            rt.nextTransferAt = Date.now() + Math.round(intervalMs * (humanize ? (0.7 + Math.random() * 0.6) : 1));
-            this.runTransferForAccount(accountId).catch(() => {});
+            if (this._isProtectedBattle(rt)) {
+              rt.nextTransferAt = Date.now() + 180_000;
+            } else {
+              rt.nextTransferAt = Date.now() + Math.round(intervalMs * (humanize ? (0.7 + Math.random() * 0.6) : 1));
+              this.runTransferForAccount(accountId).catch(() => {});
+            }
           }
         }
       } else {
@@ -2506,29 +2525,41 @@ export class Coordinator extends EventEmitter {
             rt.loadingSince = Date.now();
             if (loadAct) rt.lastLoadingAction = loadAct;
           }
+          const loadBackoffs = [105_000, 180_000, 300_000];
+          const loadWaitMs = loadBackoffs[Math.min(2, rt.loadingReloadStreak || 0)] + (Number(rt.tabIndex) || 0) * 5_000;
           if (
-            Date.now() - rt.loadingSince >= 75_000 &&
-            Date.now() - (rt.lastStuckReloadAt || 0) >= 60_000
+            !this._isProtectedBattle(rt) &&
+            Date.now() - rt.loadingSince >= loadWaitMs &&
+            Date.now() - (rt.lastStuckReloadAt || 0) >= 90_000
           ) {
             rt.lastStuckReloadAt = Date.now();
             rt.loadingSince = Date.now();
+            rt.loadingReloadStreak = (rt.loadingReloadStreak || 0) + 1;
             rt.autoInstalled = false;
             await rt.page.send('Page.reload', { ignoreCache: false }).catch(() => {});
-            this._log(accountId, `🔄 [${acc.username}] Tab kẹt màn hình LOADING > 75s -> tự tải lại để khôi phục`, 'warn');
+            this._log(accountId, `🔄 [${acc.username}] Tab kẹt màn hình LOADING > ${Math.round(loadWaitMs / 1000)}s (lần ${rt.loadingReloadStreak}) -> tự tải lại để khôi phục`, 'warn');
           }
         } else if (probe.phase === 'RETRYING') {
           rt.loadingSince = null;
           rt.lastLoadingAction = '';
           if (!rt.retryingSince) rt.retryingSince = Date.now();
+          const retryMsg = `${probe.action || ''} ${probe.loginError || ''}`;
+          const isRateOrRestart = /429|quá nhanh|quá nhiều|serverRestartNotice|khởi động lại/i.test(retryMsg);
+          const retryBaseMs = isRateOrRestart ? 90_000 : 45_000;
+          const retryMult = [1, 2, 4][Math.min(2, rt.retryingReloadStreak || 0)];
+          const retryWaitMs = Math.min(300_000, retryBaseMs * retryMult) + (Number(rt.tabIndex) || 0) * 4_000;
+          const retryCooldownMs = isRateOrRestart ? 90_000 : 45_000;
           if (
-            Date.now() - rt.retryingSince >= 20_000 &&
-            Date.now() - (rt.lastStuckReloadAt || 0) >= 30_000
+            !this._isProtectedBattle(rt) &&
+            Date.now() - rt.retryingSince >= retryWaitMs &&
+            Date.now() - (rt.lastStuckReloadAt || 0) >= retryCooldownMs
           ) {
             rt.lastStuckReloadAt = Date.now();
             rt.retryingSince = Date.now();
+            rt.retryingReloadStreak = (rt.retryingReloadStreak || 0) + 1;
             rt.autoInstalled = false;
             await rt.page.send('Page.reload', { ignoreCache: false }).catch(() => {});
-            this._log(accountId, `🔌 [${acc.username}] Mất kết nối máy chủ (#h5lost / #sfRe > 20s) -> tự tải lại cửa sổ acc`, 'warn');
+            this._log(accountId, `🔌 [${acc.username}] Mất kết nối máy chủ (#h5lost / #sfRe > ${Math.round(retryWaitMs / 1000)}s, lần ${rt.retryingReloadStreak}) -> tự tải lại cửa sổ acc`, 'warn');
           }
         } else {
           rt.loadingSince = null;
@@ -2563,11 +2594,12 @@ export class Coordinator extends EventEmitter {
         : null;
       const instMaxRendMb = Number(instMem?.maxRendMb || 0);
       if (instMaxRendMb > 0) rt.rendererPrivMb = instMaxRendMb;
+      const protectedBattle = this._isProtectedBattle(rt, settings);
       const activeBossWin = settings.bossHkSchedulerEnabled !== false &&
         getBossHkWindow(Date.now(), { prepMinutes: settings.bossHkPrepMinutes || 3, durationMinutes: BOSS_HK_DURATION_MIN }).active;
       const privExceeded = !activeBossWin && privLimit > 0 && instMaxRendMb > privLimit;
       let didReload = false;
-      if (!multiSessLocked && ((heapLimit > 0 && rt.heapMb > heapLimit) || privExceeded)) {
+      if (!multiSessLocked && !protectedBattle && ((heapLimit > 0 && rt.heapMb > heapLimit) || privExceeded)) {
         rt.overHeapStrikes = (rt.overHeapStrikes || 0) + 1;
         await this.reclaimTabMemory(accountId, { level: 'critical' });
         if (rt.overHeapStrikes >= 2 && ((heapLimit > 0 && rt.heapMb > heapLimit) || privExceeded)) {
@@ -2593,15 +2625,14 @@ export class Coordinator extends EventEmitter {
       if (
         !didReload &&
         !multiSessLocked &&
-        !rt.telemetry?.inVuotAi &&
-        !this.vuotAiState?.running &&
+        !protectedBattle &&
         wantsTower &&
         probe.phase === 'IN_GAME' &&
         rt.startedAt &&
         Date.now() - rt.startedAt >= 30_000 &&
         rt.lastTelemetryAt > 0 &&
-        Date.now() - rt.lastTelemetryAt >= 40_000 &&
-        Date.now() - (rt.lastStuckReloadAt || 0) >= 40_000
+        Date.now() - rt.lastTelemetryAt >= 90_000 &&
+        Date.now() - (rt.lastStuckReloadAt || 0) >= 120_000
       ) {
         rt.lastStuckReloadAt = Date.now();
         rt.lastTelemetryAt = Date.now();
@@ -2612,11 +2643,10 @@ export class Coordinator extends EventEmitter {
         rt.autoInstalled = false;
         await rt.page.send('Page.reload', { ignoreCache: false }).catch(() => {});
         didReload = true;
-        this._log(accountId, `🔄 [${acc.username}] Phát hiện lag/treo khi Leo Tháp (>40s không phản hồi) -> tự tải lại cửa sổ acc để vào lại Tháp!`, 'warn');
+        this._log(accountId, `🔄 [${acc.username}] Phát hiện lag/treo khi Leo Tháp (>90s không phản hồi) -> tự tải lại cửa sổ acc để vào lại Tháp!`, 'warn');
       }
-      if (!didReload && !multiSessLocked && !activeBossWin && !rt.transferInProgress &&
-          probe.phase === 'IN_GAME' && rt.status === 'RUNNING' &&
-          !rt.telemetry?.inWorldBossArena && !rt.telemetry?.inVuotAi && !this.vuotAiState?.running && rt.startedAt &&
+      if (!didReload && !multiSessLocked && !protectedBattle && !rt.transferInProgress &&
+          probe.phase === 'IN_GAME' && rt.status === 'RUNNING' && rt.startedAt &&
           Date.now() - rt.startedAt >= Math.max(3, Number(settings.stallWatchdogMinutes) || 10) * 60_000 &&
           rt.progressChangedAt > 0) {
         const stallMin = Math.max(3, Number(settings.stallWatchdogMinutes) || 10);
@@ -2643,7 +2673,7 @@ export class Coordinator extends EventEmitter {
           }
         }
       }
-      if (!didReload && !multiSessLocked && !rt.telemetry?.inVuotAi && !this.vuotAiState?.running && rt.lastReloadAt && Date.now() - rt.lastReloadAt >= reloadIntervalMs) {
+      if (!didReload && !multiSessLocked && !protectedBattle && rt.lastReloadAt && Date.now() - rt.lastReloadAt >= reloadIntervalMs) {
         const towerHpPct = rt.telemetry?.towerEnemyHpPct;
         const inHighTowerMidBoss = Boolean(
           rt.telemetry?.inTower &&
@@ -2679,12 +2709,18 @@ export class Coordinator extends EventEmitter {
         rt.evalFailStreak = (rt.evalFailStreak || 0) + 1;
         const msgStr = String(err.message || '');
         const isCdpBroken = /CDP not connected|Target closed|Session closed|WebSocket|connection closed/i.test(msgStr);
+        const protectedBattle = this._isProtectedBattle(rt);
+        const telemetryFresh = rt.lastTelemetryAt > 0 && (Date.now() - rt.lastTelemetryAt) < 60_000;
+        if (!isCdpBroken && (protectedBattle || telemetryFresh)) {
+          if (telemetryFresh) rt.evalFailStreak = 0;
+          return;
+        }
         // Only surface CDP timeout to UI after 2 consecutive strikes so single-tick GC jitter doesn't paint RUNNING tabs red
         if (isCdpBroken || rt.evalFailStreak >= 2) {
           rt.error = msgStr;
         }
-        if ((isCdpBroken || rt.evalFailStreak >= 3) && !rt.cdpRecovering && !rt.manualPaused &&
-            Date.now() - (rt.lastCdpRecoverAt || 0) >= 20_000) {
+        if ((isCdpBroken || rt.evalFailStreak >= 8) && !rt.cdpRecovering && !rt.manualPaused &&
+            Date.now() - (rt.lastCdpRecoverAt || 0) >= (isCdpBroken ? 20_000 : 120_000)) {
           rt.cdpRecovering = true;
           rt.lastCdpRecoverAt = Date.now();
           this._log(accountId, `⚠️ [${acc?.username || accountId}] Lỗi kết nối/treo tab (${msgStr}) -> tự khởi động lại cửa sổ acc để vào lại game!`, 'warn');
@@ -2701,11 +2737,11 @@ export class Coordinator extends EventEmitter {
               rt.cdpRecovering = false;
             }
           }, 250);
-        } else if (rt.evalFailStreak === 2 && rt.page && Date.now() - (rt.lastStuckReloadAt || 0) >= 25_000) {
+        } else if (rt.evalFailStreak === 5 && rt.page && Date.now() - (rt.lastStuckReloadAt || 0) >= 90_000) {
           rt.lastStuckReloadAt = Date.now();
           rt.autoInstalled = false;
           await rt.page.send('Page.reload', { ignoreCache: false }).catch(() => {});
-          this._log(accountId, `🔄 [${acc?.username || accountId}] Tab lag phản hồi chậm (2 nhịp) -> tự tải lại cửa sổ acc`, 'warn');
+          this._log(accountId, `🔄 [${acc?.username || accountId}] Tab lag phản hồi chậm (5 nhịp, mất telemetry) -> tự tải lại cửa sổ acc`, 'warn');
         }
       }
     } finally {

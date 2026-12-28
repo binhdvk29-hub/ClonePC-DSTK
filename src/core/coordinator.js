@@ -399,6 +399,24 @@ export function resolveHkmpFactionTargets(accountSnapshots) {
   return targets;
 }
 
+export function isServerMailLimitError(errStr) {
+  const norm = normHkmpFactionKey(errStr);
+  if (!norm) return false;
+  const markers = [
+    'toi da', '5 tai khoan', 'gioi han', 'hom nay', 'cap 90', 'level 90',
+    'tu choi', 'refused', 'limit', 'quota', 'daily', 'qua luot', 'han che',
+    'khong the gui', 'chua the gui', 'cansend', 'khong du cap', 'hop thu day',
+    'hanh trang day', 'bag_full', 'mail_full', 'mail_rejected', 'recipient_limit'
+  ];
+  return markers.some((m) => norm.includes(m));
+}
+
+function isSenderMailLimitError(errStr) {
+  const norm = normHkmpFactionKey(errStr);
+  if (!norm) return false;
+  return ['cap 90', 'level 90', 'khong du cap', 'chua the gui', 'cansend'].some((m) => norm.includes(m));
+}
+
 export function classifyHkmpBagPacks(snap, {
   mode = 'TO_MAIN',
   mainAccountId = '',
@@ -4901,6 +4919,20 @@ export class Coordinator extends EventEmitter {
       let unpackedShards = 0;
       const skipped = [];
       const recipientIds = new Set();
+      const cappedTargets = new Set();
+      const cappedSenders = new Set();
+
+      const unpackToFreeBag = async (senderAccObj, senderRt, uids, keepInTown, targetName, reasonStr) => {
+        if (!Array.isArray(uids) || uids.length === 0) return;
+        const ur = await this._unpackMainHkmpShardsOnPage(senderAccObj, senderRt, { uids, keepInTown: Boolean(keepInTown), skipChores: true });
+        const up = Number(ur?.unpackedPacks) || 0;
+        const us = Number(ur?.unpackedShards) || 0;
+        unpackedPacks += up;
+        unpackedShards += us;
+        if (up > 0) {
+          this._log(senderAccObj.id, `🔓 [Mảnh HKMP] ${senderAccObj.username} → ${targetName}: đạt giới hạn server (${reasonStr}) → tự mở lại ${up} gói (+${us} mảnh) để giải phóng rương, hôm sau gửi tiếp!`, 'warn');
+        }
+      };
 
       const pickTargetForItem = (senderSnap, itemFaction) => {
         if (transferMode === 'BY_FACTION') {
@@ -5025,8 +5057,18 @@ export class Coordinator extends EventEmitter {
           if (batchSize === 0 && freeAfterPre >= 1) batchSize = 1;
 
           let preSentIdx = 0;
+          const packedTargetGroups = Array.from(packedByTarget.values());
           const willPackAfter = allTargetShards.length > 0 && !snap.packRefused && batchSize > 0;
-          for (const g of packedByTarget.values()) {
+          for (let pgi = 0; pgi < packedTargetGroups.length; pgi++) {
+            const g = packedTargetGroups[pgi];
+            const tKey = normHkmpFactionKey(g.target.charName);
+            const isLastTarget = !willPackAfter && pgi === packedTargetGroups.length - 1;
+            if (cappedTargets.has(tKey) || cappedSenders.has(snap.accountId)) {
+              const allUids = g.items.map((x) => x.uid);
+              await unpackToFreeBag(senderAcc, rt, allUids, !isLastTarget, g.target.charName, 'server_limit');
+              shardsByTarget.delete(g.target.charName);
+              continue;
+            }
             for (let i = 0; i < g.items.length; i += 20) {
               const batch = g.items.slice(i, i + 20);
               const uids = batch.map((x) => x.uid);
@@ -5043,22 +5085,32 @@ export class Coordinator extends EventEmitter {
                 const errStr = String(mailRes?.error || mailRes?.reason || 'send_failed');
                 skipped.push({ username: snap.username, reason: errStr });
                 this._log(snap.accountId, `⚠️ [Mảnh HKMP] ${snap.username} → ${g.target.charName}: gửi gói sẵn thất bại (${errStr})`, 'warn');
+                if (isServerMailLimitError(errStr)) {
+                  cappedTargets.add(tKey);
+                  if (isSenderMailLimitError(errStr)) cappedSenders.add(snap.accountId);
+                  shardsByTarget.delete(g.target.charName);
+                  const unsentUids = g.items.slice(i).map((x) => x.uid);
+                  await unpackToFreeBag(senderAcc, rt, unsentUids, !isLastTarget, g.target.charName, errStr);
+                }
                 break;
               }
               await new Promise((r) => setTimeout(r, 1200));
             }
           }
 
-          if (allTargetShards.length > 0 && snap.packRefused) {
+          const remTargetShards = Array.from(shardsByTarget.values()).flatMap((g) => g.items);
+          if (remTargetShards.length > 0 && snap.packRefused) {
             skipped.push({ username: snap.username, reason: snap.packRefused });
             this._log(snap.accountId, `⚠️ [Mảnh HKMP] ${snap.username} bị server từ chối đóng gói: ${snap.packRefused}`, 'warn');
-          } else if (allTargetShards.length > 0 && batchSize === 0) {
+          } else if (remTargetShards.length > 0 && batchSize === 0) {
             skipped.push({ username: snap.username, reason: 'bag_full' });
             this._log(snap.accountId, `⚠️ [Mảnh HKMP] ${snap.username} hành trang đầy, không thể đóng gói`, 'warn');
-          } else if (willPackAfter) {
-            const targetGroups = Array.from(shardsByTarget.values());
+          } else if (remTargetShards.length > 0 && !snap.packRefused && batchSize > 0 && !cappedSenders.has(snap.accountId)) {
+            const targetGroups = Array.from(shardsByTarget.values()).filter((g) => !cappedTargets.has(normHkmpFactionKey(g.target.charName)));
             for (let gi = 0; gi < targetGroups.length; gi++) {
               const g = targetGroups[gi];
+              const tKey = normHkmpFactionKey(g.target.charName);
+              if (cappedTargets.has(tKey) || cappedSenders.has(snap.accountId)) continue;
               const plan = planHkmpPackBatches({
                 shards: g.items,
                 existingPacked: [],
@@ -5090,6 +5142,11 @@ export class Coordinator extends EventEmitter {
                     const errStr = String(mailRes?.error || mailRes?.reason || 'send_failed');
                     this._log(snap.accountId, `⚠️ [Mảnh HKMP] ${snap.username} → ${g.target.charName}: gửi thư thất bại (${errStr})`, 'warn');
                     skipped.push({ username: snap.username, reason: errStr });
+                    if (isServerMailLimitError(errStr)) {
+                      cappedTargets.add(tKey);
+                      if (isSenderMailLimitError(errStr)) cappedSenders.add(snap.accountId);
+                      await unpackToFreeBag(senderAcc, rt, uids, !isFinal, g.target.charName, errStr);
+                    }
                     break;
                   }
                 }
@@ -5106,6 +5163,18 @@ export class Coordinator extends EventEmitter {
           skipped.push({ username: snap.username, reason: String(err?.message || err) });
           this._log(snap.accountId, `⚠️ [Mảnh HKMP] ${snap.username} lỗi: ${err.message}`, 'warn');
         } finally {
+          try {
+            await handle.evaluate(
+              `(async function(){
+                if (window.__VLM_TOWN_RUNNER__ && typeof window.__VLM_TOWN_RUNNER__.releaseTownHold === 'function' && Number(window.__VLM_TOWN_HOLD_UNTIL__ || 0) > 0) {
+                  return await window.__VLM_TOWN_RUNNER__.releaseTownHold();
+                }
+                return { ok: true };
+              })()`,
+              true,
+              10000
+            );
+          } catch {}
           rt.transferInProgress = false;
         }
 

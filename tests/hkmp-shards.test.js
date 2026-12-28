@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs';
-import { aggregateHkmpShards, planHkmpPackBatches, resolveHkmpFactionTargets, classifyHkmpBagPacks } from '../src/core/coordinator.js';
+import { aggregateHkmpShards, planHkmpPackBatches, resolveHkmpFactionTargets, classifyHkmpBagPacks, isServerMailLimitError } from '../src/core/coordinator.js';
 
 function loadExtrasBridge(ctxOverrides = {}) {
   const src = fs.readFileSync(new URL('../src/inject/game-patcher.js', import.meta.url), 'utf8');
@@ -346,4 +346,66 @@ test('unpackHkmpShards opens locked packs by uid filter and runTownChores respec
   assert.deepEqual(booksUsed, ['vlmt', 'vlmt']);
   assert.equal(cr.usedVlmt, 2);
   assert.equal(cr.usedTtk, 0);
+});
+
+test('goTown switches to farm first, __VLM_TOWN_RUNNER__ holds across keepInTown chain, and isServerMailLimitError matches limits', async () => {
+  const src = fs.readFileSync(new URL('../src/inject/game-patcher.js', import.meta.url), 'utf8');
+  const gaStart = src.indexOf('window.__VLM_GAME_ACTIONS__ = {');
+  const gaEnd = src.indexOf('window.__VLM_TOWN_RUNNER__ = {');
+  const trEnd = src.indexOf('window.__VLM_EXTRAS__ = {', gaEnd);
+  const events = [];
+  const win = { __VLM_TOWER_DAILY_CAPPED__: false, __VLM_TOWN_HOLD_UNTIL__: 0 };
+  const ctx = {
+    window: win,
+    Date, Math, Number, String, Boolean, Array, Object, Set, JSON, Promise, setTimeout,
+    o: { fac: 'wd', mode: 'tower' },
+    l: { town: false, tower: true, tpCd: 0, deadT: 0, trongThuong: false },
+    rg: (m) => { events.push('rg:' + m); ctx.o.mode = m; if (m === 'farm') ctx.l.tower = false; if (m === 'tower') { ctx.l.town = false; ctx.l.tower = true; } },
+    Cs: () => { events.push('Cs'); ctx.l.tower = false; },
+    nc: () => { events.push('nc'); ctx.l.town = true; },
+    en: () => { events.push('en'); ctx.l.town = false; },
+    localTownOnlyEnabled: () => true,
+    localTownReady: () => ctx.l.town,
+    __vlmVuotAiMeta: () => ({ inVa: false, vaPreparing: false })
+  };
+  vm.createContext(ctx);
+  vm.runInContext(src.slice(gaStart, trEnd), ctx);
+
+  // goTown must call rg:farm BEFORE nc
+  const g = ctx.window.__VLM_GAME_ACTIONS__.goTown();
+  assert.equal(g.ok, true);
+  assert.equal(events[0], 'rg:farm');
+  assert.equal(events[1], 'nc');
+
+  // Reset to tower & verify keepInTown preserves savedPrev and __VLM_TOWN_HOLD_UNTIL__ until final step
+  events.length = 0;
+  ctx.o.mode = 'tower'; ctx.l.town = false; ctx.l.tower = true;
+  await ctx.window.__VLM_TOWN_RUNNER__.run(async () => { events.push('step1'); }, { keepInTown: true, skipChores: true });
+  assert.ok(win.__VLM_TOWN_HOLD_UNTIL__ > Date.now(), 'must keep town hold between keepInTown steps');
+  assert.equal(ctx.l.town, true, 'must stay in town on keepInTown=true');
+  assert.equal(ctx.window.__VLM_TOWN_RUNNER__.savedPrev.prevMode, 'tower');
+
+  await ctx.window.__VLM_TOWN_RUNNER__.run(async () => { events.push('step2'); }, { keepInTown: false, skipChores: true });
+  assert.equal(win.__VLM_TOWN_HOLD_UNTIL__, 0);
+  assert.equal(ctx.window.__VLM_TOWN_RUNNER__.savedPrev, null);
+  assert.equal(ctx.l.town, false);
+  assert.equal(ctx.l.tower, true);
+  assert.ok(events.includes('rg:tower'));
+
+  // releaseTownHold after aborted keepInTown chain
+  ctx.o.mode = 'quest'; ctx.l.town = false; ctx.l.tower = false;
+  await ctx.window.__VLM_TOWN_RUNNER__.run(async () => {}, { keepInTown: true, skipChores: true });
+  assert.equal(ctx.l.town, true);
+  await ctx.window.__VLM_TOWN_RUNNER__.releaseTownHold();
+  assert.equal(win.__VLM_TOWN_HOLD_UNTIL__, 0);
+  assert.equal(ctx.o.mode, 'quest');
+
+  // Limit error detection
+  assert.equal(isServerMailLimitError('Mỗi tài khoản chỉ nhận quà từ tối đa 5 tài khoản khác mỗi ngày'), true);
+  assert.equal(isServerMailLimitError('Gửi vật phẩm cần nhân vật cấp 90'), true);
+  assert.equal(isServerMailLimitError('recipient_limit'), true);
+  assert.equal(isServerMailLimitError('network timeout'), false);
+
+  const tpl = fs.readFileSync(new URL('../src/inject/autopilot-template.js', import.meta.url), 'utf8');
+  assert.ok(tpl.includes('__VLM_TOWN_HOLD_UNTIL__') && tpl.includes('__townRunnerBusy'));
 });

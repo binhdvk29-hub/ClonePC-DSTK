@@ -1711,6 +1711,8 @@ export class Coordinator extends EventEmitter {
         onBridgePayload: (payload) => this._handlePageBridge(accountId, payload),
         onAutoInstalled: () => {
           rt.autoInstalled = true;
+          rt.autoInstalledAt = Date.now();
+          rt.lastTelemetryAt = Date.now();
           this._log(accountId, '🤖 AutoPilot đang trực tiếp điều khiển trong cửa sổ Xem (bạn chạm chuột/phím sẽ tự nhường tay)');
           this._emitState();
         },
@@ -2436,6 +2438,8 @@ export class Coordinator extends EventEmitter {
           await rt.page.evaluate(autoScript, false, 15000);
           await rt.page.evaluate(`window.__VLM_TOWN_CHORES_POLICY__=${JSON.stringify(this._buildTownChoresPolicy(acc))};`, false, 5000).catch(() => {});
           rt.autoInstalled = true;
+          rt.autoInstalledAt = Date.now();
+          rt.lastTelemetryAt = Date.now();
           rt.lastAutoPushAt = Date.now();
           this._log(accountId, `Đã nạp lõi AutoPilot (${SCRIPT_VER})`);
         } else if (Date.now() - rt.lastAutoPushAt > 45000) {
@@ -2627,9 +2631,12 @@ export class Coordinator extends EventEmitter {
         !multiSessLocked &&
         !protectedBattle &&
         wantsTower &&
+        rt.autoInstalled &&
         probe.phase === 'IN_GAME' &&
         rt.startedAt &&
         Date.now() - rt.startedAt >= 30_000 &&
+        Date.now() - (rt.lastReloadAt || 0) >= 90_000 &&
+        Date.now() - (rt.autoInstalledAt || 0) >= 90_000 &&
         rt.lastTelemetryAt > 0 &&
         Date.now() - rt.lastTelemetryAt >= 90_000 &&
         Date.now() - (rt.lastStuckReloadAt || 0) >= 120_000

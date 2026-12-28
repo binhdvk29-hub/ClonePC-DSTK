@@ -509,6 +509,15 @@ test('game-patcher blocks ph(A)/A2() during World Boss HK/VA & restores autoMap 
   assert.ok(apSrc.includes('!__townRunnerBusy && (!state.townTrip || !state.townTrip.active)'), 'watchdog must respect __townRunnerBusy');
 });
 
+test('VA team selection UI patches live status without wiping checkboxes and auto-saves on change', () => {
+  const uiSrc = fs.readFileSync(path.join(ROOT, 'src', 'ui', 'app.js'), 'utf8');
+  assert.ok(uiSrc.includes('function patchVuotAiLiveOnly(body)'), 'missing patchVuotAiLiveOnly');
+  assert.ok(uiSrc.includes('patchVuotAiLiveOnly(body);\n        return;'), 'renderActiveTab must patch live status without wiping DOM');
+  assert.ok(uiSrc.includes('vaBtnSelectAll') && uiSrc.includes('vaBtnSelectOnline') && uiSrc.includes('vaBtnSelectNone'), 'missing quick select buttons');
+  assert.ok(uiSrc.includes("body.querySelectorAll('.va-member-chk').forEach((chk) =>"), 'missing checkbox change auto-save listener');
+  assert.ok(uiSrc.includes("state.settings = { ...(state.settings || {}), vuotAi:"), 'saveVa must update local state.settings immediately');
+});
+
 test('__VLM_EXTRAS__.claimAllMail claims unclaimed mails & buildMainClaimMailScript prefers live m0 slot', async () => {
   const gpSrc = fs.readFileSync(path.join(ROOT, 'src', 'inject', 'game-patcher.js'), 'utf8');
   const mStart = gpSrc.indexOf('  claimMail: async function (mailId) {');

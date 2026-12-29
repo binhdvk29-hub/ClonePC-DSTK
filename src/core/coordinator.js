@@ -2208,7 +2208,7 @@ export class Coordinator extends EventEmitter {
 
     if (tel.towerDailyCapped === true) {
       const rawCap = Math.floor(Number(tel.towerDailyCapCount) || 0);
-      const capCnt = rawCap > 0 ? rawCap : 2000;
+      const capCnt = rawCap > 0 ? rawCap : 500;
       if (acc?.dailyProgress?.towerServerCappedDate !== vnDate || (acc?.dailyProgress?.towerServerCapCount || 0) < capCnt) {
         this.store.updateAccountTowerMetrics(accountId, {
           serverCappedDate: vnDate,
@@ -2965,7 +2965,7 @@ export class Coordinator extends EventEmitter {
     }
     const srvCappedToday = acc?.dailyProgress?.towerServerCappedDate === vnDate;
     const rawSrvCap = Math.floor(Number(acc?.dailyProgress?.towerServerCapCount) || 0);
-    const srvCapCount = srvCappedToday ? (rawSrvCap > 0 ? rawSrvCap : 2000) : 0;
+    const srvCapCount = srvCappedToday ? (rawSrvCap > 0 ? rawSrvCap : 500) : 0;
     return {
       ...(acc?.autoConfig || {}),
       ...(startFloor > 0 ? { _towerStartFloorToday: startFloor, _towerFloorDate: vnDate } : {}),
@@ -5543,6 +5543,7 @@ export class Coordinator extends EventEmitter {
     const payload = JSON.stringify({
       followLeader: cfg.followLeader !== false,
       autoAntiReflect: cfg.autoAntiReflect !== false,
+      reflectSkillMode: ['auto', '1x', '3x', '150x'].includes(cfg.reflectSkillMode) ? cfg.reflectSkillMode : 'auto',
       potHpPct: Math.max(50, Math.min(95, Number(cfg.potHpPct) || 95))
     });
     await handle.evaluate(`window.__VLM_VUOT_AI__ && window.__VLM_VUOT_AI__.setCfg(${payload})`).catch(() => null);

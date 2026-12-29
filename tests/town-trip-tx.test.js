@@ -105,7 +105,7 @@ test('PC and Android patchers include localTownCombatTokens in useBuffBottle and
     assert.ok(src.includes('localEquipmentJobs.size > 0'), `${label} confirmReturn must wait on localEquipmentJobs`);
     assert.ok(src.includes('document.getElementById("bBack")'), `${label} confirmReturn must include #bBack fallback`);
   }
-  assert.ok(andGp.includes('PATCHER_CACHE_VER = "p65"'));
+  assert.ok(andGp.includes('PATCHER_CACHE_VER = "p66"'));
 });
 
 test('PC and Android include all 6 live-test fixes (buff batch, no spurious BK trips, inVuotAi guard, adHoc filter, curSkillId fallback, tower watchdog guard)', () => {

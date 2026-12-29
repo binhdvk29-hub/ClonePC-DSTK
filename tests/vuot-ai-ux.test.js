@@ -40,7 +40,7 @@ test('Vuot Ai accepts PAUSED_VISIBLE as online in preflight and exposes join-cod
     assert.ok(srv.includes("'/api/vuotai/join-code'") && srv.includes("'/api/vuotai/prepare'") && srv.includes("'/api/vuotai/begin'") && srv.includes("'/api/vuotai/recall'"));
     assert.ok(ui.includes('vaBtnJoinCode') && ui.includes('vaBtnPrepareFree') && ui.includes('vaBtnBegin') && ui.includes('vaBtnRecall') && ui.includes('aTowerDailyLimit'));
     assert.ok(ui.includes('❌ Chưa vào phòng') && ui.includes('sn.joinError') && !ui.includes('rt.mapName'));
-    assert.equal(acc.autoConfig.towerDailyLimit, 2000);
+    assert.equal(acc.autoConfig.towerDailyLimit, 500);
     assert.equal(acc.autoConfig.towerAfterLimitMode, 'farm');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

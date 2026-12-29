@@ -31,14 +31,15 @@ test('game-patcher.js patches lootSharedGoldSellable and towerDailyCapped hooks 
     'var lootSharedGoldSellable = item =>',
     '  WA().autoSellSharedGold === true && autoLootEquipment(item) && !lootAlwaysProtected(item) &&',
     '  autoLootCommonGold(item) && [32,33,35,36,37,38].includes(item.set.grp);',
-    'if (Number.isSafeInteger(outcome.towerDailyCapped)) {',
-    '  C("capped");',
-    '}'
+    'var towerDailyCapNotice = function (outcome) {',
+    '  if (!outcome || !Array.isArray(outcome.messages)) return;',
+    '};'
   ].join('\n');
   const out = patchGameScriptSource(mockGame);
   assert.match(out, /var __vlmShouldKeepGoldSetPiece = function/);
   assert.match(out, /!__vlmShouldKeepGoldSetPiece\(item\)/);
   assert.match(out, /window\.__VLM_TOWER_DAILY_CAPPED__/);
+  assert.match(out, /window\.__VLM_TOWER_EASE_DONE__/);
   const gpSrc = fs.readFileSync(path.join(ROOT, 'src', 'inject', 'game-patcher.js'), 'utf8');
   assert.match(gpSrc, /sellSharedGoldByGroups: async function/);
   assert.match(gpSrc, /exchangeGoldSets: async function/);

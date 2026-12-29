@@ -95,30 +95,30 @@ test('PC and Android autopilot-template guard worldBossPrevMode against tower li
   }
 });
 
-test('towerDailyLimit defaults to 2000, migrates legacy 500->2000 once preserving custom values, and fixes latent tower bugs', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dstk-tower-2000-'));
+test('towerDailyLimit defaults to 500, migrates 2000->500 once preserving custom values, and fixes latent tower bugs', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dstk-tower-500-'));
   try {
     const dbPath = path.join(dir, 'db.json');
     fs.writeFileSync(dbPath, JSON.stringify({
-      settings: { port: 8797 },
+      settings: { port: 8797, towerDailyLimit2000Migrated: true },
       accounts: [
-        { id: 'a1', username: 'u1', autoConfig: { towerDailyLimit: 500 } },
+        { id: 'a1', username: 'u1', autoConfig: { towerDailyLimit: 2000 } },
         { id: 'a2', username: 'u2', autoConfig: { towerDailyLimit: 0 } },
         { id: 'a3', username: 'u3', autoConfig: { towerDailyLimit: 1234 } }
       ]
     }));
     const store = new ConfigStore(dir);
     store.load();
-    assert.equal(store.getSettings().towerDailyLimit2000Migrated, true);
-    assert.equal(store.getAccount('a1').autoConfig.towerDailyLimit, 2000);
+    assert.equal(store.getSettings().towerDailyLimit500Rev2Migrated, true);
+    assert.equal(store.getAccount('a1').autoConfig.towerDailyLimit, 500);
     assert.equal(store.getAccount('a2').autoConfig.towerDailyLimit, 0);
     assert.equal(store.getAccount('a3').autoConfig.towerDailyLimit, 1234);
 
-    // Setting back to 500 manually after migration must stick on reload
-    store.upsertAccount({ id: 'a1', username: 'u1', autoConfig: { towerDailyLimit: 500 } });
+    // Setting back to 2000 manually after migration must stick on reload
+    store.upsertAccount({ id: 'a1', username: 'u1', autoConfig: { towerDailyLimit: 2000 } });
     const store2 = new ConfigStore(dir);
     store2.load();
-    assert.equal(store2.getAccount('a1').autoConfig.towerDailyLimit, 500);
+    assert.equal(store2.getAccount('a1').autoConfig.towerDailyLimit, 2000);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -127,15 +127,15 @@ test('towerDailyLimit defaults to 2000, migrates legacy 500->2000 once preservin
   const pcSrc = fs.readFileSync(new URL('../src/inject/autopilot-template.js', import.meta.url), 'utf8');
   const { fn } = extractEvalTowerDailyLimit(pcSrc);
   const resZeroLim = fn(
-    { name: 'TestZero', towerBest: 5000, towerDailyCapped: true, towerDailyCapCount: 2000 },
+    { name: 'TestZero', towerBest: 5000, towerDailyCapped: true, towerDailyCapCount: 500 },
     { afterDailyMode: 'tower', towerDailyLimit: 0, towerAfterLimitMode: 'farm' }
   );
   assert.equal(resZeroLim.reached, true);
-  assert.equal(resZeroLim.effectiveLimit, 2000);
+  assert.equal(resZeroLim.effectiveLimit, 500);
 
   const resStaleSrv = fn(
     { name: 'TestStale', towerBest: 5000, towerDailyCapped: false, towerDailyCapCount: 0 },
-    { afterDailyMode: 'tower', towerDailyLimit: 2000, towerAfterLimitMode: 'farm', _towerServerCappedDate: '2020-01-01', _towerServerCapCount: 9999 }
+    { afterDailyMode: 'tower', towerDailyLimit: 500, towerAfterLimitMode: 'farm', _towerServerCappedDate: '2020-01-01', _towerServerCapCount: 9999 }
   );
   assert.equal(resStaleSrv.serverCapCount, 0);
   assert.equal(resStaleSrv.reached, false);
@@ -144,9 +144,10 @@ test('towerDailyLimit defaults to 2000, migrates legacy 500->2000 once preservin
   assert.ok(!pcSrc.includes("ap.afterDailyMode === 'tower' && ap.towerAfterLimitMode !== 'keep' && !_tdWd.reached"));
   assert.ok(pcSrc.includes("ap.afterDailyMode === 'tower' && !_tdWd.reached"));
 
-  // Hook B must parse formatted numbers (2.000) and guard cap > 0
+  // Hook B must anchor on towerDailyCapNotice (v622+) and parse both cap & ease-done notices
   const gpSrc = fs.readFileSync(new URL('../src/inject/game-patcher.js', import.meta.url), 'utf8');
-  assert.ok(gpSrc.includes('if (__cap > 0)'));
+  assert.ok(gpSrc.includes('var towerDailyCapNotice = function (outcome) {'));
+  assert.ok(gpSrc.includes('🎫 Đã leo hết'));
   assert.ok(gpSrc.includes('match(/đã nhận thưởng lần đầu đủ'));
   assert.ok(gpSrc.includes('window.__VLM_TOWER_KEEP_AFTER_LIMIT__'));
 });

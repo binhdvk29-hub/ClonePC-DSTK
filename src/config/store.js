@@ -191,8 +191,9 @@ export function defaultAutoConfig(role = 'CLONE') {
     towerKiteMode: 'auto',
     towerAntiStuck: true,
     towerStuckCooldownMin: 10,
-    towerDailyLimit: 2000,
+    towerDailyLimit: 500,
     towerAfterLimitMode: 'farm',
+    autoTowerEase: false,
     targetPriority: 'near',
     antiLagCorner: true,
     antiLagDelaySec: 12,
@@ -292,8 +293,9 @@ export function compactFarmPreset() {
     towerKiteMode: 'auto',
     towerAntiStuck: true,
     towerStuckCooldownMin: 10,
-    towerDailyLimit: 2000,
+    towerDailyLimit: 500,
     towerAfterLimitMode: 'farm',
+    autoTowerEase: false,
     targetPriority: 'near',
     antiLagCorner: true,
     antiLagDelaySec: 12,
@@ -365,6 +367,7 @@ export function defaultVuotAiSettings() {
     potHpPct: 95,
     followLeader: true,
     autoAntiReflect: true,
+    reflectSkillMode: 'auto',
     autoClaimXpAndMail: true,
     autoOpenChests: false,
     autoUnlockAndFunnel: true,
@@ -396,6 +399,7 @@ export function normalizeVuotAiSettings(raw = {}, base = null) {
     potHpPct: Math.max(50, Math.min(99, Math.floor(Number(src.potHpPct) || 95))),
     followLeader: src.followLeader !== false,
     autoAntiReflect: src.autoAntiReflect !== false,
+    reflectSkillMode: ['auto', '1x', '3x', '150x'].includes(String(src.reflectSkillMode || 'auto')) ? String(src.reflectSkillMode || 'auto') : 'auto',
     autoClaimXpAndMail: src.autoClaimXpAndMail !== false,
     autoOpenChests: Boolean(src.autoOpenChests),
     autoUnlockAndFunnel: src.autoUnlockAndFunnel !== false,
@@ -451,6 +455,7 @@ export function defaultSettings() {
     autoWarpOptInMigrated: true,
     edgeDefaultMigratedV1011: true,
     towerDailyLimit2000Migrated: true,
+    towerDailyLimit500Rev2Migrated: true,
     humanMode: false,
     autoWarpMaxTunnels: 1,
     githubRepo: 'binhdvk29-hub/ClonePC-DSTK',
@@ -606,9 +611,10 @@ export function normalizeAccount(raw = {}, existing = null) {
   mergedAuto.towerAntiStuck = mergedAuto.towerAntiStuck !== false;
   mergedAuto.towerStuckCooldownMin = Math.max(2, Math.min(180, Math.floor(Number(mergedAuto.towerStuckCooldownMin) || 10)));
   mergedAuto.towerDailyLimit = mergedAuto.towerDailyLimit === undefined
-    ? 2000
+    ? 500
     : Math.max(0, Math.min(50000, Math.floor(Number(mergedAuto.towerDailyLimit) || 0)));
   mergedAuto.towerAfterLimitMode = mergedAuto.towerAfterLimitMode === 'keep' ? 'keep' : 'farm';
+  mergedAuto.autoTowerEase = Boolean(mergedAuto.autoTowerEase);
   mergedAuto.evChristmasShopItems = Array.isArray(mergedAuto.evChristmasShopItems)
     ? [...new Set(mergedAuto.evChristmasShopItems.map((x) => String(x || '').trim()).filter(Boolean))]
     : [];
@@ -855,6 +861,11 @@ export class ConfigStore {
         settings.towerDailyLimit2000Migrated = true;
         migrated = true;
       }
+      const needTower500Rev2Migrate = !parsed.settings || !parsed.settings.towerDailyLimit500Rev2Migrated;
+      if (needTower500Rev2Migrate) {
+        settings.towerDailyLimit500Rev2Migrated = true;
+        migrated = true;
+      }
       const accounts = Array.isArray(parsed.accounts)
         ? parsed.accounts.map((a) => {
           const rawPwd = String(a?.password || '');
@@ -863,6 +874,10 @@ export class ConfigStore {
           const norm = normalizeAccount({ ...a, password: decPwd });
           if (needTower2000Migrate && norm.autoConfig?.towerDailyLimit === 500) {
             norm.autoConfig.towerDailyLimit = 2000;
+            migrated = true;
+          }
+          if (needTower500Rev2Migrate && norm.autoConfig?.towerDailyLimit === 2000) {
+            norm.autoConfig.towerDailyLimit = 500;
             migrated = true;
           }
           if (isLegacyDefaultTransferCategories(norm.transferConfig?.categories)) {
@@ -991,6 +1006,7 @@ export class ConfigStore {
     next.autoWarpOptInMigrated = true;
     next.edgeDefaultMigratedV1011 = true;
     next.towerDailyLimit2000Migrated = true;
+    next.towerDailyLimit500Rev2Migrated = true;
     next.humanMode = Boolean(next.humanMode);
     next.autoWarpMaxTunnels = Math.max(1, Math.min(MAX_WARP_TUNNELS, Math.floor(Number(next.autoWarpMaxTunnels) || 1)));
     next.githubRepo = String(next.githubRepo || 'binhdvk29-hub/ClonePC-DSTK').trim() || 'binhdvk29-hub/ClonePC-DSTK';
@@ -1344,6 +1360,9 @@ export class ConfigStore {
         }
         if (autoConfig.towerAfterLimitMode !== undefined) {
           merged.towerAfterLimitMode = autoConfig.towerAfterLimitMode === 'keep' ? 'keep' : 'farm';
+        }
+        if (autoConfig.autoTowerEase !== undefined) {
+          merged.autoTowerEase = Boolean(autoConfig.autoTowerEase);
         }
         merged.uyThacWhenOut = Boolean(merged.uyThacWhenOut);
         merged.treoMayToiManHinh = merged.treoMayToiManHinh !== false;

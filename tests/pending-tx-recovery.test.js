@@ -74,12 +74,13 @@ test('browser-pool serves SVG stub for .svg assets and login-step handles appLoa
   assert.ok(loginSrc.includes("window.localGameLoading.finish()") && loginSrc.includes("appLoadingRetry"));
 });
 
-test('socks5-bridge enables TCP keep-alive and silent 300s idle tunnel cleanup', () => {
+test('socks5-bridge enables TCP keep-alive and disables idle tunnel timeout for long-lived streams', () => {
   const src = fs.readFileSync(new URL('../src/core/socks5-bridge.js', import.meta.url), 'utf8');
   assert.ok(src.includes('clientSock.setKeepAlive(true, 15000)'));
   assert.ok(src.includes('upstreamSock.setKeepAlive(true, 15000)'));
   assert.ok(src.includes("if (upStage === 'tunnel') cleanup();"));
-  assert.ok(src.includes('upstreamSock.setTimeout(300000)'));
+  assert.ok(src.includes('upstreamSock.setTimeout(0)'));
+  assert.ok(src.includes('clientSock.setTimeout(0)'));
   assert.ok(!src.includes('clientSock.setTimeout(120000)'));
 });
 

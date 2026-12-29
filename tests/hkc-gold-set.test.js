@@ -118,3 +118,91 @@ test('sellSharedGoldByGroups keeps 1st valid piece of protected sets and sells d
   assert.equal(exOk.used, 1);
   assert.equal(ctx.o.knb, 20);
 });
+
+test('autoCloseIdleSec defaults to 300s, supports 0=off, and exchangeGoldSets auto-unlocks only complete sets', async () => {
+  const def = defaultAutoConfig('CLONE');
+  assert.equal(def.autoCloseIdleSec, 300);
+
+  const tplSrc = fs.readFileSync(path.join(ROOT, 'src', 'inject', 'autopilot-template.js'), 'utf8');
+  assert.match(tplSrc, /autoCloseIdleSec:\s*300/);
+  assert.doesNotMatch(tplSrc, /autoCloseIdleSec:\s*12\b/);
+  assert.match(tplSrc, /Number\.isFinite\(rawIdle\)/);
+
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src', 'ui', 'app.js'), 'utf8');
+  assert.match(appSrc, /id="aAutoCloseIdle"/);
+  assert.match(appSrc, /id="aAutoCloseIdleSec"/);
+
+  const socksSrc = fs.readFileSync(path.join(ROOT, 'src', 'core', 'socks5-bridge.js'), 'utf8');
+  assert.match(socksSrc, /upstreamSock\.setTimeout\(0\);/);
+  assert.match(socksSrc, /clientSock\.setTimeout\(0\);/);
+
+  // Test exchangeGoldSets auto-unlock: incomplete set must NOT unlock; complete set with locked piece unlocks & exchanges
+  const src = fs.readFileSync(path.join(ROOT, 'src', 'inject', 'game-patcher.js'), 'utf8');
+  const start = src.indexOf('window.__VLM_GAME_ACTIONS__ = {');
+  const end = src.indexOf('exitTowerForWb: function () {', start);
+  const snippet = src.slice(start, end) + '};';
+
+  const goldSets = [
+    { key: 'kimphong', n: 'Kim Phong', grp: 36, kim: 20 },
+    { key: 'thienhoang', n: 'Thiên Hoàng', grp: 35, kim: 30 }
+  ];
+  const inv = [
+    { uid: 10, equipmentId: 'e10', n: 'Kim Phong A', set: { kind: 'gold', grp: 36 }, enh: 0, lock: true },
+    { uid: 11, equipmentId: 'e11', n: 'Thiên Hoàng A', set: { kind: 'gold', grp: 35 }, enh: 0, lock: true }
+  ];
+  const unlockCalls = [];
+  const ctx = {
+    window: {},
+    console,
+    setTimeout,
+    o: { fac: 'wd', inv, eq: {}, knb: 0 },
+    GOLD_SET_EXCHANGE: goldSets,
+    GOLD_SET_EXCHANGE_DAILY: 10,
+    goldSetOf: (it) => goldSets.find((s) => s.grp === it?.set?.grp) || null,
+    goldSetPieces: (s) => s.key === 'kimphong'
+      ? [{ n: 'Kim Phong A' }, { n: 'Kim Phong B' }]
+      : [{ n: 'Thiên Hoàng A' }, { n: 'Thiên Hoàng B' }],
+    goldSetRefusal: (it) => it.lock ? 'đang khóa' : (it.enh > 0 ? 'đã cường hóa' : ''),
+    goldSetCheck: (items) => items.length === 2 ? { set: goldSets.find((s) => s.grp === items[0].set.grp), error: '' } : { set: null, error: 'missing' },
+    Y2: () => false,
+    localEquipmentAuthority: () => true,
+    localEquipmentManaged: () => true,
+    localEquipmentAction: async (action, item, payload) => {
+      if (action === 'lock') {
+        unlockCalls.push({ uid: item.uid, locked: payload.locked });
+        item.lock = Boolean(payload.locked);
+        return { ok: true };
+      }
+      return { ok: false };
+    },
+    localEquipmentJobs: new Set(),
+    localRewardBusy: false,
+    localRewardPending: () => null,
+    localEquipmentCommand: async (_op, _args, fn) => fn(),
+    goldSetExchange: (items) => {
+      for (const it of items) inv.splice(inv.indexOf(it), 1);
+      return { ok: true, kim: 20 };
+    }
+  };
+  vm.createContext(ctx);
+  vm.runInContext(snippet, ctx);
+
+  const dayNow = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+  ctx.window.__VLM_GOLD_SET_QUOTA__ = { used: 0, daily: 10, day: dayNow, slot: '', at: Date.now() };
+
+  // Incomplete sets -> must NOT unlock any locked item
+  const resIncomplete = await ctx.window.__VLM_GAME_ACTIONS__.exchangeGoldSets(['kim_phong', 'thien_hoang']);
+  assert.equal(resIncomplete.exchanged, 0);
+  assert.equal(unlockCalls.length, 0);
+  assert.equal(inv[0].lock, true);
+  assert.equal(inv[1].lock, true);
+
+  // Add missing piece for Kim Phong -> unlocks Kim Phong A ONLY (not Thiên Hoàng A) and exchanges
+  inv.push({ uid: 12, equipmentId: 'e12', n: 'Kim Phong B', set: { kind: 'gold', grp: 36 }, enh: 0, lock: false });
+  const resComplete = await ctx.window.__VLM_GAME_ACTIONS__.exchangeGoldSets(['kim_phong', 'thien_hoang']);
+  assert.equal(resComplete.exchanged, 1);
+  assert.equal(resComplete.unlocked, 1);
+  assert.equal(resComplete.kim, 20);
+  assert.deepEqual(unlockCalls, [{ uid: 10, locked: false }]);
+  assert.equal(inv.find((x) => x.uid === 11).lock, true);
+});

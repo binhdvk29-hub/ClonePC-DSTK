@@ -127,3 +127,20 @@ test('Hook B captures live Tower HKMP shard message without duplicating', () => 
   assert.equal(saved.items[0].name, 'Mảnh Cập Phong');
   assert.equal(saved.items[0].note, 'Rơi Tháp');
 });
+
+test('Clone PC & Android Nhật ký tab default to SELECTED account, fix selectedId bug, and guard stale responses', () => {
+  const pcApp = fs.readFileSync(path.join(ROOT, 'src', 'ui', 'app.js'), 'utf8');
+  const andApp = fs.readFileSync(path.resolve(ROOT, '..', 'Android', 'app', 'src', 'main', 'assets', 'ui', 'app.js'), 'utf8');
+  for (const src of [pcApp, andApp]) {
+    assert.ok(src.includes("let logFilter = 'SELECTED';"));
+    assert.ok(!src.includes('selectedId'));
+    assert.ok(src.includes('function getActiveDailyReportScope()'));
+    assert.ok(src.includes('dailyReportReqSeq'));
+    assert.ok(src.includes('const dailyReportCache = new Map();'));
+    const reportIdx = src.indexOf('📊 Thống kê ngày');
+    const selBtnIdx = src.indexOf('data-log-act="filter-sel"');
+    const allBtnIdx = src.indexOf('data-log-act="filter-all"');
+    const boxIdx = src.indexOf('id="dailyReportBox"');
+    assert.ok(reportIdx >= 0 && reportIdx < selBtnIdx && selBtnIdx < allBtnIdx && allBtnIdx < boxIdx);
+  }
+});

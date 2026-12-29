@@ -138,7 +138,7 @@ export function canStartAccountOnIp({ targetAccount, runningAccounts, proxyGroup
   return { allowed: true, current: onlineSameIp.length, cap };
 }
 
-export const BOSS_HK_SLOTS_MIN = [12 * 60, 20 * 60];
+export const BOSS_HK_SLOTS_MIN = [12 * 60, 22 * 60];
 export const BOSS_HK_DURATION_MIN = 30;
 
 function normNoAccent(s) {

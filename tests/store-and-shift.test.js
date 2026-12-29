@@ -202,7 +202,7 @@ test('compactFarmPreset and dailyProgress persistence work correctly', () => {
   }
 });
 
-test('getBossHkWindow and normalizeSlotId resolve 12:00 & 20:00 daily slots and ad-hoc Admin Boss accurately (GMT+7)', () => {
+test('getBossHkWindow and normalizeSlotId resolve 12:00 & 22:00 daily slots and ad-hoc Admin Boss accurately (GMT+7)', () => {
   const vnTimeMs = (y, m, d, hh, mm) => Date.UTC(y, m - 1, d, hh, mm, 0) - 7 * 3600_000;
 
   assert.equal(normalizeSlotId('2026-01-05_720'), '2026-1-5_720');
@@ -222,8 +222,8 @@ test('getBossHkWindow and normalizeSlotId resolve 12:00 & 20:00 daily slots and 
   const idleMid = getBossHkWindow(vnTimeMs(2026, 12, 10, 12, 30), { prepMinutes: 3 });
   assert.equal(idleMid.active, false);
   assert.equal(idleMid.phase, 'IDLE');
-  assert.equal(idleMid.nextLabel, '20:00');
-  assert.equal(idleMid.minutesUntilNext, (20 * 60) - (12 * 60 + 30));
+  assert.equal(idleMid.nextLabel, '22:00');
+  assert.equal(idleMid.minutesUntilNext, (22 * 60) - (12 * 60 + 30));
 
   const adHocStart = vnTimeMs(2026, 12, 10, 15, 0);
   const adHocPrep = getBossHkWindow(adHocStart - 2 * 60_000, {
@@ -234,7 +234,7 @@ test('getBossHkWindow and normalizeSlotId resolve 12:00 & 20:00 daily slots and 
   assert.equal(adHocPrep.adHoc, true);
   assert.equal(adHocPrep.phase, 'PREP');
 
-  const idleLate = getBossHkWindow(vnTimeMs(2026, 12, 10, 20, 31), { prepMinutes: 3 });
+  const idleLate = getBossHkWindow(vnTimeMs(2026, 12, 10, 22, 31), { prepMinutes: 3 });
   assert.equal(idleLate.active, false);
   assert.equal(idleLate.nextLabel, '12:00');
 });

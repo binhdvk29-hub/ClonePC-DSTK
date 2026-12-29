@@ -2521,6 +2521,8 @@ function __vlmRestoreVuotAiState(unlockBasicFallback) {
   try {
     window.__VLM_VA_BLOCK_COMPANION__ = false;
     if (typeof o === "undefined" || !o) return false;
+    if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+        (window.localGameStorage && window.localGameStorage.frozen)) return false;
     const jr = window.__VLM_VA_JUST_RESTORED__;
     const memSt = (typeof l !== "undefined" && l && l.__vlmVaState) ? l.__vlmVaState : null;
     const st = memSt || __vlmReadVaOrig();
@@ -2609,6 +2611,8 @@ function __vlmRestoreVuotAiState(unlockBasicFallback) {
 function __vlmVuotAiCombatStep(dt) {
   try {
     if (typeof o === "undefined" || !o || typeof l === "undefined" || !l) return;
+    if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+        (window.localGameStorage && window.localGameStorage.frozen)) return;
     const cfg = window.__VLM_VUOT_AI_CFG__ || {};
     const autoAntiReflect = cfg.autoAntiReflect !== false;
     const followLeader = cfg.followLeader !== false;
@@ -3415,23 +3419,50 @@ window.__VLM_VUOT_AI__ = {
       return { ok: false, error: String(err && err.message ? err.message : err) };
     }
   },
-  _waitTownAndIdle: async function (maxMs) {
-    const limit = Math.max(1000, Number(maxMs) || 7000);
+  _waitTownAndIdle: async function (maxMs, needTown) {
+    const limit = Math.max(1000, Number(maxMs) || 8000);
+    const requireTown = needTown !== false;
     const t0 = Date.now();
-    this.leaveInstances();
+    if (requireTown) this.leaveInstances();
+    let retriedPending = false;
     while (Date.now() - t0 < limit) {
       try {
         if (typeof localRewardAction === "function" && localRewardAction.inFlight) {
           await localRewardAction.inFlight.catch(() => {});
         }
       } catch (_) {}
-      const inInst = Boolean(typeof l !== "undefined" && l && (l.tower || l.dg));
-      const inTown = Boolean(typeof l === "undefined" || !l || l.town);
+      const hasPending = Boolean(typeof localRewardPending === "function" && localRewardPending());
+      if (hasPending && !retriedPending) {
+        retriedPending = true;
+        try {
+          if (window.__VLM_REWARDS__ && typeof window.__VLM_REWARDS__.retryPending === "function") {
+            await window.__VLM_REWARDS__.retryPending().catch(() => null);
+          }
+        } catch (_) {}
+        await new Promise((r) => setTimeout(r, 350));
+        continue;
+      }
+      const inInst = requireTown && Boolean(typeof l !== "undefined" && l && (l.tower || l.dg));
+      const ga = window.__VLM_GAME_ACTIONS__;
+      const townReady = !requireTown || (
+        Boolean(typeof l === "undefined" || !l || l.town) &&
+        (!(ga && typeof ga.isTownOnlyActive === "function" && ga.isTownOnlyActive()) ||
+          (typeof ga.isTownReady === "function" && ga.isTownReady()))
+      );
       const rwBusy = Boolean(typeof localRewardBusy !== "undefined" && localRewardBusy);
-      if (!inInst && inTown && !rwBusy) break;
+      const rwPend = Boolean(typeof localRewardPending === "function" && localRewardPending());
+      const stFrozen = Boolean(window.localGameStorage && window.localGameStorage.frozen);
+      const eqBusy = Boolean(typeof localEquipmentJobs !== "undefined" && localEquipmentJobs && localEquipmentJobs.size > 0);
+      const choresBusy = Boolean(window.__VLM_TOWN_CHORES_RUNNING__ || (window.__VLM_TOWN_RUNNER__ && window.__VLM_TOWN_RUNNER__.depth > 0));
+      if (!inInst && townReady && !rwBusy && !rwPend && !stFrozen && !eqBusy && !choresBusy) break;
       await new Promise((r) => setTimeout(r, 250));
     }
-    await new Promise((r) => setTimeout(r, 350));
+    try {
+      if (window.localGameStorage && typeof window.localGameStorage.flush === "function" && !window.localGameStorage.frozen) {
+        await window.localGameStorage.flush().catch(() => {});
+      }
+    } catch (_) {}
+    await new Promise((r) => setTimeout(r, 250));
   },
   _post: async function (url, body, useReward) {
     try {
@@ -3443,9 +3474,7 @@ window.__VLM_VUOT_AI__ = {
         ? localTradePost
         : (typeof window !== "undefined" && typeof window.localTradePost === "function" ? window.localTradePost : null);
       if (useReward && rwFn) {
-        if (url === "/api/vuot-ai/open" || url === "/api/vuot-ai/join") {
-          await this._waitTownAndIdle(7000);
-        }
+        await this._waitTownAndIdle(8000, url === "/api/vuot-ai/open" || url === "/api/vuot-ai/join");
         rwFn.lastError = "";
         const rwPayload = Object.assign({ slot: ids.slot, characterId: ids.characterId }, body || {});
         const data = await rwFn(url, rwPayload);
@@ -3463,6 +3492,9 @@ window.__VLM_VUOT_AI__ = {
         return { ok: true, data: data, code: codeAfter };
       }
       if (!useReward && trFn) {
+        if (url === "/api/vuot-ai/open" || url === "/api/vuot-ai/join") {
+          await this._waitTownAndIdle(7000, true);
+        }
         const trPayload = Object.assign({
           accountId: ids.accountId,
           generation: ids.generation,
@@ -3655,6 +3687,13 @@ window.__VLM_VUOT_AI__ = {
     return res;
   },
   claimXp: async function () {
+    try {
+      const snap = await this.getSnapshot();
+      const srv = snap && snap.serverState;
+      if (srv && Number(srv.xpPending || 0) <= 0) {
+        return { ok: true, skipped: true, reason: "no_xp_pending" };
+      }
+    } catch (_) {}
     return this._post("/api/vuot-ai/claim-xp", {}, true);
   },
   unlockAndCollectValuables: async function (opts) {
@@ -3961,7 +4000,13 @@ window.__VLM_EXTRAS__ = {
   },
   inHardCombat: function () {
     try {
-      return Boolean(typeof l !== "undefined" && l && (l.dg || l.sat || l.battlefield || l.deadT > 0 || l.trongThuong));
+      const va = typeof __vlmVuotAiMeta === "function" ? __vlmVuotAiMeta() : null;
+      const inWbArena = Boolean(document.querySelector(".world-boss-native-hud") || document.getElementById("worldBossArena"));
+      return Boolean(
+        (va && (va.inVa || va.vaPreparing)) ||
+        inWbArena ||
+        (typeof l !== "undefined" && l && (l.dg || l.sat || l.battlefield || l.deadT > 0 || l.trongThuong))
+      );
     } catch (_) {
       return false;
     }

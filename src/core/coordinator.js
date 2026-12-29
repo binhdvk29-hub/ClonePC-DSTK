@@ -814,6 +814,7 @@ export class Coordinator extends EventEmitter {
     this._bossStepDebounceTimer = null;
     this.vuotAiState = {
       running: false,
+      preparing: false,
       phase: 'idle',
       code: '',
       stage: 0,
@@ -2351,6 +2352,7 @@ export class Coordinator extends EventEmitter {
       rt?.telemetry?.vaPreparing ||
       rt?.telemetry?.inWorldBossArena ||
       this.vuotAiState?.running ||
+      this.vuotAiState?.preparing ||
       activeBossWin
     );
   }
@@ -4359,6 +4361,10 @@ export class Coordinator extends EventEmitter {
 
   async _maybeRunGoldRebalance() {
     if (this._goldRebalanceBusy || this._interAccountTransferBusy) return;
+    if (this.vuotAiState?.running || this.vuotAiState?.preparing) {
+      this._lastGoldRebalanceAt = Date.now() + 120_000;
+      return;
+    }
     const settings = this.store.getSettings();
     if (!settings.goldRebalanceEnabled) return;
     const now = Date.now();
@@ -4482,6 +4488,10 @@ export class Coordinator extends EventEmitter {
     if (this._goldSetShareBusy || this._interAccountTransferBusy) return { ok: false, sent: 0, exchanged: 0, kim: 0, reason: 'busy' };
     const settings = this.store.getSettings();
     if (!manual && !settings.goldSetShareEnabled) return { ok: true, sent: 0, exchanged: 0, kim: 0, reason: 'disabled' };
+    if (!manual && (this.vuotAiState?.running || this.vuotAiState?.preparing)) {
+      this._lastGoldSetShareAt = Date.now() + 120_000;
+      return { ok: true, sent: 0, exchanged: 0, kim: 0, reason: 'va_active' };
+    }
     const now = Date.now();
     if (!manual && now < (this._lastGoldSetShareAt || 0)) return { ok: true, sent: 0, exchanged: 0, kim: 0, reason: 'cooldown' };
     if (!manual) {
@@ -4633,6 +4643,10 @@ export class Coordinator extends EventEmitter {
     if (this._horseShareBusy || this._interAccountTransferBusy) return { ok: false, sent: 0, opened: 0, sold: 0, reason: 'busy' };
     const settings = this.store.getSettings();
     if (!manual && !settings.horseShareEnabled) return { ok: true, sent: 0, opened: 0, sold: 0, reason: 'disabled' };
+    if (!manual && (this.vuotAiState?.running || this.vuotAiState?.preparing)) {
+      this._lastHorseShareAt = Date.now() + 120_000;
+      return { ok: true, sent: 0, opened: 0, sold: 0, reason: 'va_active' };
+    }
     const now = Date.now();
     if (!manual && now < (this._lastHorseShareAt || 0)) return { ok: true, sent: 0, opened: 0, sold: 0, reason: 'cooldown' };
     if (!manual) {
@@ -5841,55 +5855,61 @@ export class Coordinator extends EventEmitter {
   }
 
   async _finishVuotAiRun(peakStage) {
-    const cfg = this._getVuotAiConfig();
-    const vnDate = getVnClock().vnDate;
-    const cleared29 = Number(peakStage) >= 29;
-    const pay = Boolean(this.vuotAiState.pay);
-    const oldCode = this.vuotAiState.code || '';
-    const members = (this.vuotAiState.memberIds || []).map((id) => {
-      const a = this.store.getAccount(id);
-      return a?.charName || a?.username || id;
-    });
-    this.vuotAiState.running = false;
-    this.vuotAiState.phase = 'idle';
-    this.vuotAiState.completedAt = Date.now();
-    this.vuotAiState.stage = 0;
-    this.vuotAiState.code = '';
-    this.vuotAiState.readyToStart = false;
-    this.vuotAiState.readyCount = 0;
-    this.vuotAiState.missingCount = 0;
-    this.vuotAiState.readyNotifiedCode = '';
-    this.vuotAiState.stepText = '';
-    this._vuotAiJoinErrors.clear();
-    for (const id of (this.vuotAiState.memberIds || [])) {
-      await this._evalVuotAi(id, 'window.__VLM_VUOT_AI__ && window.__VLM_VUOT_AI__.clearHold && window.__VLM_VUOT_AI__.clearHold()');
+    this.vuotAiState.preparing = true;
+    try {
+      const cfg = this._getVuotAiConfig();
+      const vnDate = getVnClock().vnDate;
+      const cleared29 = Number(peakStage) >= 29;
+      const pay = Boolean(this.vuotAiState.pay);
+      const oldCode = this.vuotAiState.code || '';
+      const members = (this.vuotAiState.memberIds || []).map((id) => {
+        const a = this.store.getAccount(id);
+        return a?.charName || a?.username || id;
+      });
+      this.vuotAiState.running = false;
+      this.vuotAiState.phase = 'idle';
+      this.vuotAiState.completedAt = Date.now();
+      this.vuotAiState.stage = 0;
+      this.vuotAiState.code = '';
+      this.vuotAiState.readyToStart = false;
+      this.vuotAiState.readyCount = 0;
+      this.vuotAiState.missingCount = 0;
+      this.vuotAiState.readyNotifiedCode = '';
+      this.vuotAiState.stepText = '';
+      this._vuotAiJoinErrors.clear();
+      await new Promise((r) => setTimeout(r, 2500));
+      for (const id of (this.vuotAiState.memberIds || [])) {
+        await this._evalVuotAi(id, 'window.__VLM_VUOT_AI__ && window.__VLM_VUOT_AI__.clearHold && window.__VLM_VUOT_AI__.clearHold()');
+      }
+      if (!cleared29 && cfg.paidRequireClear29 !== false) {
+        this.store.updateSettings({ vuotAi: { ...cfg, paidBlockedTodayDate: vnDate } });
+      }
+      this.store.addVuotAiHistory({
+        at: Date.now(),
+        vnDate,
+        pay,
+        stageReached: peakStage,
+        cleared29,
+        code: oldCode,
+        members,
+        status: cleared29 ? 'clear29' : (peakStage > 0 ? 'partial' : 'ended'),
+        note: cleared29 ? 'Hoàn thành 29/29 ải!' : `Dừng ở ải ${peakStage}/29`
+      });
+      this._log(null, `⛩️ Vượt Ải kết thúc: đạt ải ${peakStage}/29 (${pay ? 'lượt 100 Kim' : 'miễn phí'})`, cleared29 ? 'success' : 'warn');
+      if (cfg.autoClaimXpAndMail !== false) {
+        await this.claimVuotAiXp().catch(() => {});
+      }
+      if (cfg.autoUnlockAndFunnel !== false) {
+        await new Promise((r) => setTimeout(r, 1500));
+        await this.unlockAndFunnelVuotAiLoot({ includeChests: cfg.funnelChestsToMain !== false }).catch(() => {});
+      }
+      if (cfg.autoOpenChests) {
+        await this.openVuotAiChests(1).catch(() => {});
+      }
+      this._emitState();
+    } finally {
+      this.vuotAiState.preparing = false;
     }
-    if (!cleared29 && cfg.paidRequireClear29 !== false) {
-      this.store.updateSettings({ vuotAi: { ...cfg, paidBlockedTodayDate: vnDate } });
-    }
-    this.store.addVuotAiHistory({
-      at: Date.now(),
-      vnDate,
-      pay,
-      stageReached: peakStage,
-      cleared29,
-      code: oldCode,
-      members,
-      status: cleared29 ? 'clear29' : (peakStage > 0 ? 'partial' : 'ended'),
-      note: cleared29 ? 'Hoàn thành 29/29 ải!' : `Dừng ở ải ${peakStage}/29`
-    });
-    this._log(null, `⛩️ Vượt Ải kết thúc: đạt ải ${peakStage}/29 (${pay ? 'lượt 100 Kim' : 'miễn phí'})`, cleared29 ? 'success' : 'warn');
-    if (cfg.autoClaimXpAndMail !== false) {
-      await this.claimVuotAiXp().catch(() => {});
-    }
-    if (cfg.autoUnlockAndFunnel !== false) {
-      await new Promise((r) => setTimeout(r, 1500));
-      await this.unlockAndFunnelVuotAiLoot({ includeChests: cfg.funnelChestsToMain !== false }).catch(() => {});
-    }
-    if (cfg.autoOpenChests) {
-      await this.openVuotAiChests(1).catch(() => {});
-    }
-    this._emitState();
   }
 
   _isNonRetryableVaJoinError(res) {
@@ -5915,6 +5935,8 @@ export class Coordinator extends EventEmitter {
     if (this.vuotAiState.running && this.vuotAiState.phase === 'active') {
       return { ok: false, error: 'Đang có lượt Vượt Ải đang chiến đấu.' };
     }
+    this.vuotAiState.preparing = true;
+    try {
     const cfg = this._getVuotAiConfig();
     const pf = this.checkVuotAiPreflight({ pay, manual });
     if (!force && !pf.ok) {
@@ -6068,6 +6090,9 @@ export class Coordinator extends EventEmitter {
     const st = await this.refreshVuotAiState();
     this._startVuotAiMonitor();
     return { ok: true, code, pay: anyUsedPay, memberIds, failed, readyCount: st.readyCount, expectedCount: st.expectedCount, readyToStart: st.readyToStart };
+    } finally {
+      this.vuotAiState.preparing = false;
+    }
   }
 
   async beginVuotAiBattle({ force = false } = {}) {
@@ -6134,6 +6159,8 @@ export class Coordinator extends EventEmitter {
   }
 
   async recallMissingVuotAiMembers({ pay } = {}) {
+    this.vuotAiState.preparing = true;
+    try {
     const cur = await this.refreshVuotAiState();
     const code = String(cur.code || this.vuotAiState.code || '').trim();
     if (cur.phase !== 'lobby' || !/^\d{6}$/.test(code)) {
@@ -6274,6 +6301,9 @@ export class Coordinator extends EventEmitter {
       expectedCount: after.expectedCount,
       readyToStart: after.readyToStart
     };
+    } finally {
+      this.vuotAiState.preparing = false;
+    }
   }
 
   async joinVuotAiByCode({ code: rawCode = '', pay = false } = {}) {
@@ -6281,6 +6311,8 @@ export class Coordinator extends EventEmitter {
     if (!/^\d{6}$/.test(code)) {
       return { ok: false, error: 'Mã phòng (mật khẩu) phải gồm đúng 6 chữ số.' };
     }
+    this.vuotAiState.preparing = true;
+    try {
     const cfg = this._getVuotAiConfig();
     const { memberIds } = this._getVuotAiTeam(cfg);
     const onlineIds = memberIds.filter((id) => this._isVuotAiOnline(this.workers.get(id)));
@@ -6359,6 +6391,9 @@ export class Coordinator extends EventEmitter {
     if (joined > 0) this._startVuotAiMonitor();
     this._emitState();
     return { ok: joined > 0, code, pay: anyUsedPay, joined, skipped: alreadyIn.length, total: onlineIds.length, failed };
+    } finally {
+      this.vuotAiState.preparing = false;
+    }
   }
 
   async leaveVuotAiRun() {

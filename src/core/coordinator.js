@@ -2119,13 +2119,10 @@ export class Coordinator extends EventEmitter {
     const rawCur = (typeof tel.towerCurFloor === 'number' && Number.isFinite(tel.towerCurFloor) && tel.towerCurFloor > 0)
       ? Math.floor(tel.towerCurFloor)
       : 0;
-    const rawAbs = Math.max(
-      rawBest,
-      rawCur,
-      (typeof tel.towerFloor === 'number' && Number.isFinite(tel.towerFloor) && tel.towerFloor > 0)
-        ? Math.floor(tel.towerFloor)
-        : 0
-    );
+    const rawFloor = (typeof tel.towerFloor === 'number' && Number.isFinite(tel.towerFloor) && tel.towerFloor > 0)
+      ? Math.floor(tel.towerFloor)
+      : 0;
+    const rawAbs = rawBest > 0 ? rawBest : (rawCur > 1 ? rawCur - 1 : rawFloor);
 
     const acc = this.store.getAccount(accountId);
     if (rt.towerTrackDate && rt.towerTrackDate !== vnDate) {
@@ -2210,7 +2207,8 @@ export class Coordinator extends EventEmitter {
     }
 
     if (tel.towerDailyCapped === true) {
-      const capCnt = Math.max(500, Math.floor(Number(tel.towerDailyCapCount) || 500));
+      const rawCap = Math.floor(Number(tel.towerDailyCapCount) || 0);
+      const capCnt = rawCap > 0 ? rawCap : 2000;
       if (acc?.dailyProgress?.towerServerCappedDate !== vnDate || (acc?.dailyProgress?.towerServerCapCount || 0) < capCnt) {
         this.store.updateAccountTowerMetrics(accountId, {
           serverCappedDate: vnDate,
@@ -2966,7 +2964,8 @@ export class Coordinator extends EventEmitter {
       startFloor = Math.floor(Number(acc.dailyProgress.towerStartFloorToday));
     }
     const srvCappedToday = acc?.dailyProgress?.towerServerCappedDate === vnDate;
-    const srvCapCount = srvCappedToday ? Math.max(500, Number(acc?.dailyProgress?.towerServerCapCount) || 500) : 0;
+    const rawSrvCap = Math.floor(Number(acc?.dailyProgress?.towerServerCapCount) || 0);
+    const srvCapCount = srvCappedToday ? (rawSrvCap > 0 ? rawSrvCap : 2000) : 0;
     return {
       ...(acc?.autoConfig || {}),
       ...(startFloor > 0 ? { _towerStartFloorToday: startFloor, _towerFloorDate: vnDate } : {}),

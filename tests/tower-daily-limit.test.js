@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import vm from 'node:vm';
+import { ConfigStore } from '../src/config/store.js';
 
 function extractEvalTowerDailyLimit(templateSrc) {
   const start = templateSrc.indexOf('function evalTowerDailyLimit(live, ap) {');
@@ -90,4 +93,60 @@ test('PC and Android autopilot-template guard worldBossPrevMode against tower li
     assert.ok(src.includes('_tdWb.reached || _inTowerCdWb'), `${label} missing worldBossPrevMode guard`);
     assert.ok(src.includes('_towerStartFloorToday'), `${label} missing Coordinator sync field`);
   }
+});
+
+test('towerDailyLimit defaults to 2000, migrates legacy 500->2000 once preserving custom values, and fixes latent tower bugs', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dstk-tower-2000-'));
+  try {
+    const dbPath = path.join(dir, 'db.json');
+    fs.writeFileSync(dbPath, JSON.stringify({
+      settings: { port: 8797 },
+      accounts: [
+        { id: 'a1', username: 'u1', autoConfig: { towerDailyLimit: 500 } },
+        { id: 'a2', username: 'u2', autoConfig: { towerDailyLimit: 0 } },
+        { id: 'a3', username: 'u3', autoConfig: { towerDailyLimit: 1234 } }
+      ]
+    }));
+    const store = new ConfigStore(dir);
+    store.load();
+    assert.equal(store.getSettings().towerDailyLimit2000Migrated, true);
+    assert.equal(store.getAccount('a1').autoConfig.towerDailyLimit, 2000);
+    assert.equal(store.getAccount('a2').autoConfig.towerDailyLimit, 0);
+    assert.equal(store.getAccount('a3').autoConfig.towerDailyLimit, 1234);
+
+    // Setting back to 500 manually after migration must stick on reload
+    store.upsertAccount({ id: 'a1', username: 'u1', autoConfig: { towerDailyLimit: 500 } });
+    const store2 = new ConfigStore(dir);
+    store2.load();
+    assert.equal(store2.getAccount('a1').autoConfig.towerDailyLimit, 500);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // evalTowerDailyLimit: effectiveLimit never 0, _towerServerCapCount gated by vnDayKey
+  const pcSrc = fs.readFileSync(new URL('../src/inject/autopilot-template.js', import.meta.url), 'utf8');
+  const { fn } = extractEvalTowerDailyLimit(pcSrc);
+  const resZeroLim = fn(
+    { name: 'TestZero', towerBest: 5000, towerDailyCapped: true, towerDailyCapCount: 2000 },
+    { afterDailyMode: 'tower', towerDailyLimit: 0, towerAfterLimitMode: 'farm' }
+  );
+  assert.equal(resZeroLim.reached, true);
+  assert.equal(resZeroLim.effectiveLimit, 2000);
+
+  const resStaleSrv = fn(
+    { name: 'TestStale', towerBest: 5000, towerDailyCapped: false, towerDailyCapCount: 0 },
+    { afterDailyMode: 'tower', towerDailyLimit: 2000, towerAfterLimitMode: 'farm', _towerServerCappedDate: '2020-01-01', _towerServerCapCount: 9999 }
+  );
+  assert.equal(resStaleSrv.serverCapCount, 0);
+  assert.equal(resStaleSrv.reached, false);
+
+  // Exit Town Watchdog must NOT invert towerAfterLimitMode === 'keep'
+  assert.ok(!pcSrc.includes("ap.afterDailyMode === 'tower' && ap.towerAfterLimitMode !== 'keep' && !_tdWd.reached"));
+  assert.ok(pcSrc.includes("ap.afterDailyMode === 'tower' && !_tdWd.reached"));
+
+  // Hook B must parse formatted numbers (2.000) and guard cap > 0
+  const gpSrc = fs.readFileSync(new URL('../src/inject/game-patcher.js', import.meta.url), 'utf8');
+  assert.ok(gpSrc.includes('if (__cap > 0)'));
+  assert.ok(gpSrc.includes('match(/đã nhận thưởng lần đầu đủ'));
+  assert.ok(gpSrc.includes('window.__VLM_TOWER_KEEP_AFTER_LIMIT__'));
 });

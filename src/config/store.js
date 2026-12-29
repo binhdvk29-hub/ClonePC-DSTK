@@ -191,7 +191,7 @@ export function defaultAutoConfig(role = 'CLONE') {
     towerKiteMode: 'auto',
     towerAntiStuck: true,
     towerStuckCooldownMin: 10,
-    towerDailyLimit: 500,
+    towerDailyLimit: 2000,
     towerAfterLimitMode: 'farm',
     targetPriority: 'near',
     antiLagCorner: true,
@@ -292,7 +292,7 @@ export function compactFarmPreset() {
     towerKiteMode: 'auto',
     towerAntiStuck: true,
     towerStuckCooldownMin: 10,
-    towerDailyLimit: 500,
+    towerDailyLimit: 2000,
     towerAfterLimitMode: 'farm',
     targetPriority: 'near',
     antiLagCorner: true,
@@ -450,6 +450,7 @@ export function defaultSettings() {
     autoWarpEnabled: false,
     autoWarpOptInMigrated: true,
     edgeDefaultMigratedV1011: true,
+    towerDailyLimit2000Migrated: true,
     humanMode: false,
     autoWarpMaxTunnels: 1,
     githubRepo: 'binhdvk29-hub/ClonePC-DSTK',
@@ -605,7 +606,7 @@ export function normalizeAccount(raw = {}, existing = null) {
   mergedAuto.towerAntiStuck = mergedAuto.towerAntiStuck !== false;
   mergedAuto.towerStuckCooldownMin = Math.max(2, Math.min(180, Math.floor(Number(mergedAuto.towerStuckCooldownMin) || 10)));
   mergedAuto.towerDailyLimit = mergedAuto.towerDailyLimit === undefined
-    ? 500
+    ? 2000
     : Math.max(0, Math.min(50000, Math.floor(Number(mergedAuto.towerDailyLimit) || 0)));
   mergedAuto.towerAfterLimitMode = mergedAuto.towerAfterLimitMode === 'keep' ? 'keep' : 'farm';
   mergedAuto.evChristmasShopItems = Array.isArray(mergedAuto.evChristmasShopItems)
@@ -849,12 +850,21 @@ export class ConfigStore {
         settings.edgeDefaultMigratedV1011 = true;
         migrated = true;
       }
+      const needTower2000Migrate = !parsed.settings || !parsed.settings.towerDailyLimit2000Migrated;
+      if (needTower2000Migrate) {
+        settings.towerDailyLimit2000Migrated = true;
+        migrated = true;
+      }
       const accounts = Array.isArray(parsed.accounts)
         ? parsed.accounts.map((a) => {
           const rawPwd = String(a?.password || '');
           const decPwd = box.decrypt(rawPwd);
           if (rawPwd && !isEncryptedSecret(rawPwd)) migrated = true;
           const norm = normalizeAccount({ ...a, password: decPwd });
+          if (needTower2000Migrate && norm.autoConfig?.towerDailyLimit === 500) {
+            norm.autoConfig.towerDailyLimit = 2000;
+            migrated = true;
+          }
           if (isLegacyDefaultTransferCategories(norm.transferConfig?.categories)) {
             norm.transferConfig.categories = ['dophotim'];
             migrated = true;
@@ -980,6 +990,7 @@ export class ConfigStore {
     next.autoWarpEnabled = Boolean(next.autoWarpEnabled);
     next.autoWarpOptInMigrated = true;
     next.edgeDefaultMigratedV1011 = true;
+    next.towerDailyLimit2000Migrated = true;
     next.humanMode = Boolean(next.humanMode);
     next.autoWarpMaxTunnels = Math.max(1, Math.min(MAX_WARP_TUNNELS, Math.floor(Number(next.autoWarpMaxTunnels) || 1)));
     next.githubRepo = String(next.githubRepo || 'binhdvk29-hub/ClonePC-DSTK').trim() || 'binhdvk29-hub/ClonePC-DSTK';
@@ -1328,6 +1339,12 @@ export class ConfigStore {
         }
         merged.lienDau = Boolean(merged.lienDau);
         merged.lienDauMua = Math.max(0, Math.min(20, Math.floor(Number(merged.lienDauMua) || 0)));
+        if (autoConfig.towerDailyLimit !== undefined) {
+          merged.towerDailyLimit = Math.max(0, Math.min(50000, Math.floor(Number(autoConfig.towerDailyLimit) || 0)));
+        }
+        if (autoConfig.towerAfterLimitMode !== undefined) {
+          merged.towerAfterLimitMode = autoConfig.towerAfterLimitMode === 'keep' ? 'keep' : 'farm';
+        }
         merged.uyThacWhenOut = Boolean(merged.uyThacWhenOut);
         merged.treoMayToiManHinh = merged.treoMayToiManHinh !== false;
         merged.autoApplyGamePrefs = merged.autoApplyGamePrefs !== false;
@@ -1855,6 +1872,8 @@ export class ConfigStore {
         towerFloorDate: d,
         towerStartFloorToday: keepAbsFloor > 0 ? keepAbsFloor : -1,
         towerAbsFloor: keepAbsFloor,
+        towerServerCappedDate: '',
+        towerServerCapCount: 0,
         bossHkSlotsDone: [],
         bossHkKillsDate: d,
         bossHkKillsToday: 0,

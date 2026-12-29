@@ -37,7 +37,7 @@ test('PC and Android patchers use bare IIFE localRewardAction/localTradePost/loc
     assert.ok(src.includes('_waitTownAndIdle: async function'), `${label} must include _waitTownAndIdle`);
     assert.ok(src.includes('INSUFFICIENT_KNB') && src.includes('NO_PAID_RUNS'), `${label} must report INSUFFICIENT_KNB and NO_PAID_RUNS`);
   }
-  assert.ok(andGp.includes('PATCHER_CACHE_VER = "p64"'), 'Android GamePatcher must bump cache version to p64');
+  assert.ok(andGp.includes('PATCHER_CACHE_VER = "p65"'), 'Android GamePatcher must bump cache version to p65');
   assert.ok(!pcGp.includes('Q().stat.knb'), 'PC GamePatcher must not read nonexistent Q().stat.knb');
   assert.ok(!andGp.includes('Q().stat.knb'), 'Android GamePatcher must not read nonexistent Q().stat.knb');
 });

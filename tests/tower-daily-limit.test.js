@@ -151,3 +151,46 @@ test('towerDailyLimit defaults to 500, migrates 2000->500 once preserving custom
   assert.ok(gpSrc.includes('match(/đã nhận thưởng lần đầu đủ'));
   assert.ok(gpSrc.includes('window.__VLM_TOWER_KEEP_AFTER_LIMIT__'));
 });
+
+test('evalTowerDailyLimit uses server paidToday/paidLimit accurately (cross-device, cap, custom limit > 500, no +4 phantom)', () => {
+  const pcSrc = fs.readFileSync(new URL('../src/inject/autopilot-template.js', import.meta.url), 'utf8');
+  const { fn } = extractEvalTowerDailyLimit(pcSrc);
+  const ap = { afterDailyMode: 'tower', towerDailyLimit: 500, towerAfterLimitMode: 'farm' };
+
+  // (a) Cross-device mid-day login: local startFloor === curBestFl (0 local delta), server says 320/500
+  let r = fn({ name: 'CrossDev', towerBest: 7600, towerPaidToday: 320, towerPaidLimit: 500, towerPaidBaseBest: 7600, towerPaidCapBest: 0 }, ap);
+  assert.equal(r.serverConfirmed, true);
+  assert.equal(r.todayCount, 320);
+  assert.equal(r.reached, false);
+
+  // (b) Re-entering Tower at towerBest - 4 adds 0 phantom floors
+  r = fn({ name: 'CrossDev', towerBest: 7600, towerCurFloor: 7596, towerPaidToday: 320, towerPaidLimit: 500, towerPaidBaseBest: 7600, towerPaidCapBest: 0 }, ap);
+  assert.equal(r.todayCount, 320);
+
+  // Climbed +15 floors since last server sync -> 335
+  r = fn({ name: 'CrossDev', towerBest: 7615, towerPaidToday: 320, towerPaidLimit: 500, towerPaidBaseBest: 7600, towerPaidCapBest: 0 }, ap);
+  assert.equal(r.todayCount, 335);
+
+  // (c) Server reports 500/500 -> reached=true; with custom limit 800 tracks 500 + delta past capBest
+  r = fn({ name: 'CapTest', towerBest: 7780, towerPaidToday: 500, towerPaidLimit: 500, towerPaidBaseBest: 7780, towerPaidCapBest: 7780 }, ap);
+  assert.equal(r.serverCapped, true);
+  assert.equal(r.todayCount, 500);
+  assert.equal(r.reached, true);
+
+  r = fn({ name: 'CapTest', towerBest: 7850, towerPaidToday: 500, towerPaidLimit: 500, towerPaidBaseBest: 7800, towerPaidCapBest: 7780 }, { ...ap, towerDailyLimit: 800 });
+  assert.equal(r.todayCount, 570);
+
+  // (d) Fallback to local counter when server paidToday unavailable (-1)
+  r = fn({ name: 'OfflineSync', towerBest: 1000, towerPaidToday: -1, towerPaidLimit: 0 }, ap);
+  assert.equal(r.serverConfirmed, false);
+  assert.equal(r.todayCount, 0);
+  r = fn({ name: 'OfflineSync', towerBest: 1025, towerPaidToday: -1, towerPaidLimit: 0 }, ap);
+  assert.equal(r.todayCount, 25);
+
+  // Coordinator no longer accumulates phantom +4 from rawCur
+  const coordSrc = fs.readFileSync(new URL('../src/core/coordinator.js', import.meta.url), 'utf8');
+  assert.ok(!coordSrc.includes('rt.towerClearedToday = (rt.towerClearedToday || 0) + step'));
+  // Game patcher exposes __VLM_SYNC_TOWER_PAID__
+  const gpSrc = fs.readFileSync(new URL('../src/inject/game-patcher.js', import.meta.url), 'utf8');
+  assert.ok(gpSrc.includes('window.__VLM_SYNC_TOWER_PAID__') && gpSrc.includes('towerPaidToday'));
+});

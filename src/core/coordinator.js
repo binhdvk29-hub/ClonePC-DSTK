@@ -2162,11 +2162,14 @@ export class Coordinator extends EventEmitter {
     rt.towerTrackDate = vnDate;
 
     const serverConfirmed = tel.towerServerConfirmed === true;
-    const towerMax = (typeof tel.towerMax === 'number' && Number.isFinite(tel.towerMax) && tel.towerMax > 0)
-      ? Math.floor(tel.towerMax)
-      : 1000;
+    const paidLimit = (typeof tel.towerPaidLimit === 'number' && Number.isFinite(tel.towerPaidLimit) && tel.towerPaidLimit > 0)
+      ? Math.floor(tel.towerPaidLimit)
+      : 0;
+    const cfgLimit = Math.max(0, Math.floor(Number(acc?.autoConfig?.towerDailyLimit) || 0));
+    const effectiveCap = cfgLimit > 0 ? cfgLimit : (paidLimit > 0 ? paidLimit : 500);
+    const keepAfterLimit = acc?.autoConfig?.towerAfterLimitMode === 'keep';
     const rawToday = (typeof tel.towerToday === 'number' && Number.isFinite(tel.towerToday) && tel.towerToday >= 0)
-      ? Math.min(towerMax, Math.floor(tel.towerToday))
+      ? Math.floor(tel.towerToday)
       : -1;
     if (rawAbs > 0) {
       rt.towerAbsFloor = rawAbs;
@@ -2175,40 +2178,24 @@ export class Coordinator extends EventEmitter {
       }
     }
 
+    // Không cộng dồn rawCur vì mỗi lần vào lại Tháp game bắt đầu ở towerBest - 4 (gây cộng ảo +4 tầng).
     if (tel.inTower && rawCur > 0) {
-      if (rt.towerLastInTowerFloor > 0 && rawCur > rt.towerLastInTowerFloor) {
-        const step = Math.min(20, rawCur - rt.towerLastInTowerFloor);
-        rt.towerClearedToday = (rt.towerClearedToday || 0) + step;
-      }
       rt.towerLastInTowerFloor = rawCur;
     } else if (!tel.inTower) {
       rt.towerLastInTowerFloor = 0;
     }
 
-    // Tự chữa cờ sai đã lưu trước đó nếu server xác nhận hôm nay chưa đủ tầng
-    if (serverConfirmed && rawToday >= 0 && rawToday < towerMax) {
-      if (acc?.dailyProgress?.towerDoneDate === vnDate || (acc?.dailyProgress?.towerFloorToday || 0) >= towerMax) {
+    // Tự chữa cờ sai đã lưu trước đó nếu server xác nhận hôm nay chưa đủ ngưỡng
+    if (serverConfirmed && rawToday >= 0 && rawToday < effectiveCap) {
+      if (acc?.dailyProgress?.towerDoneDate === vnDate) {
         this.store.clearAccountTowerDone(accountId, { floorToday: rawToday, absFloor: rawAbs > 0 ? rawAbs : null });
-        this._log(accountId, `🔧 [${acc.username}] Đồng bộ lại bộ đếm Tháp từ server: ${rawToday}/${towerMax} tầng (gỡ trạng thái xong ảo)!`, 'warn');
+        this._log(accountId, `🔧 [${acc.username}] Đồng bộ lại bộ đếm Tháp từ server: ${rawToday}/${effectiveCap} tầng (gỡ trạng thái xong ảo)!`, 'warn');
       }
-    }
-
-    if (serverConfirmed && rawToday >= towerMax) {
-      rt.towerLatestFloor = towerMax;
-      this.store.updateAccountTowerMetrics(accountId, {
-        floorToday: towerMax,
-        absFloor: rawAbs > 0 ? rawAbs : null,
-        startFloorToday: rt.towerStartFloorToday >= 0 ? rt.towerStartFloorToday : null,
-        floorDate: vnDate,
-        nowMs: now
-      });
-      this.store.markAccountTowerDone(accountId, vnDate);
-      return;
     }
 
     if (tel.towerDailyCapped === true) {
       const rawCap = Math.floor(Number(tel.towerDailyCapCount) || 0);
-      const capCnt = rawCap > 0 ? rawCap : 500;
+      const capCnt = rawCap > 0 ? rawCap : (paidLimit > 0 ? paidLimit : 500);
       if (acc?.dailyProgress?.towerServerCappedDate !== vnDate || (acc?.dailyProgress?.towerServerCapCount || 0) < capCnt) {
         this.store.updateAccountTowerMetrics(accountId, {
           serverCappedDate: vnDate,
@@ -2223,7 +2210,21 @@ export class Coordinator extends EventEmitter {
       : 0;
     const effectiveToday = (serverConfirmed && rawToday >= 0)
       ? rawToday
-      : Math.max(rt.towerClearedToday || 0, deltaFromStart);
+      : (rawToday >= 0 ? rawToday : deltaFromStart);
+    rt.towerClearedToday = effectiveToday;
+
+    if (serverConfirmed && !keepAfterLimit && rawToday >= effectiveCap) {
+      rt.towerLatestFloor = effectiveToday;
+      this.store.updateAccountTowerMetrics(accountId, {
+        floorToday: effectiveToday,
+        absFloor: rawAbs > 0 ? rawAbs : null,
+        startFloorToday: rt.towerStartFloorToday >= 0 ? rt.towerStartFloorToday : null,
+        floorDate: vnDate,
+        nowMs: now
+      });
+      this.store.markAccountTowerDone(accountId, vnDate);
+      return;
+    }
 
     rt.towerLatestFloor = effectiveToday;
     const needPersistImmediate =

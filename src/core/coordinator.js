@@ -2955,7 +2955,12 @@ export class Coordinator extends EventEmitter {
   _buildTownChoresPolicy(acc) {
     const isMain = acc?.role === 'MAIN';
     const skipCats = isMain ? [] : (Array.isArray(acc?.transferConfig?.categories) ? acc.transferConfig.categories.map((c) => String(c || '').toLowerCase()) : []);
-    return { isMain, allowUnpackHkmp: true, skipCats };
+    return {
+      isMain,
+      allowUnpackHkmp: true,
+      allowOpenHorseChests: Boolean(this.store.getSettings().horseAutoOpenChests),
+      skipCats
+    };
   }
 
   _buildAutoConfigPayload(acc, rt = null, extra = {}) {
@@ -4774,18 +4779,17 @@ export class Coordinator extends EventEmitter {
       }
 
       if (recipientIdsToClaim.size > 0) {
-        setTimeout(() => {
-          for (const recId of recipientIdsToClaim) {
-            const recAcc = this.store.getAccount(recId);
-            const recRt = this.workers.get(recId);
-            const recHandle = this._getActiveHandle(recRt);
-            if (!recRt || !recHandle) continue;
-            if (!manual && recAcc?.autoConfig?.autoClaimMail === false) continue;
-            recHandle.evaluate(buildMainClaimMailScript({ humanize: true, maxPerCall: 10 }), true, 30000)
-              .then(() => recHandle.evaluate('(async function(){if(window.__VLM_EXTRAS__&&window.__VLM_EXTRAS__.stashNewHorses)await window.__VLM_EXTRAS__.stashNewHorses();})()', true, 12000))
-              .catch(() => {});
-          }
-        }, 4000);
+        await new Promise((r) => setTimeout(r, 2500));
+        for (const recId of recipientIdsToClaim) {
+          const recAcc = this.store.getAccount(recId);
+          const recRt = this.workers.get(recId);
+          const recHandle = this._getActiveHandle(recRt);
+          if (!recRt || !recHandle) continue;
+          if (!manual && recAcc?.autoConfig?.autoClaimMail === false) continue;
+          await recHandle.evaluate(buildMainClaimMailScript({ humanize: true, maxPerCall: 10 }), true, 30000)
+            .then(() => recHandle.evaluate('(async function(){if(window.__VLM_EXTRAS__&&window.__VLM_EXTRAS__.stashNewHorses)await window.__VLM_EXTRAS__.stashNewHorses();})()', true, 12000))
+            .catch(() => {});
+        }
       }
 
       let sold = 0;

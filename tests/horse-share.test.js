@@ -233,3 +233,20 @@ test('pickHorseShareTransfers prioritizes MAIN, highest tier, skips full stable,
   assert.equal(manualPlan[1].recipientId, 'clone2');
   assert.equal(manualPlan[1].horse.uid, 'u2');
 });
+
+test('horse system tx safety guards and allowOpenHorseChests policy are enforced in patcher and coordinator', () => {
+  const gp = readGamePatcher();
+  assert.match(gp, /_waitHorseTxIdle: async function/);
+  assert.match(gp, /localEquipmentAutoStable/);
+  assert.match(gp, /Math\.max\(0, beforeCnt - afterCnt\)/);
+  assert.match(gp, /const stillThere = o\.inv\.some/);
+  assert.match(gp, /policy\.allowOpenHorseChests !== false/);
+
+  const coord = fs.readFileSync(path.resolve('src/core/coordinator.js'), 'utf8');
+  assert.match(coord, /allowOpenHorseChests: Boolean\(this\.store\.getSettings\(\)\.horseAutoOpenChests\)/);
+  const start = coord.indexOf('async _maybeRunHorseShare(');
+  const end = coord.indexOf('async _collectHkmpShardSnapshots(', start);
+  const body = coord.slice(start, end);
+  assert.ok(!body.includes('setTimeout(() =>'), 'claimHorseMail must run inside horseShareBusy lock');
+  assert.ok(body.includes('await recHandle.evaluate(buildMainClaimMailScript'));
+});

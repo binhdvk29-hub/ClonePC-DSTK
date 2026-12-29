@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const TEMPLATE_PATH = path.join(__dirname, 'autopilot-template.js');
 
-export const SCRIPT_VER = 'vlmauto-dstk-100';
+export const SCRIPT_VER = 'vlmauto-dstk-101';
 
 let cachedTemplate = null;
 function getTemplate() {

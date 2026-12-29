@@ -5579,6 +5579,112 @@ export class Coordinator extends EventEmitter {
     return Boolean(this._isMemberInRoom(sn, code) && !sn.inTower && !sn.inDungeon);
   }
 
+  async getDailyReport(accountId = 'ALL', force = false) {
+    const { vnDate } = getVnClock();
+    const allAccs = this.store.listAccounts();
+    const targets = (!accountId || accountId === 'ALL')
+      ? allAccs
+      : allAccs.filter((a) => a.id === accountId);
+
+    const accounts = await Promise.all(targets.map(async (acc) => {
+      const rt = this.workers.get(acc.id);
+      const handle = this._getVuotAiHandle(rt);
+      if (!handle || !this._isVuotAiOnline(rt)) {
+        return {
+          accountId: acc.id,
+          username: acc.username,
+          charName: acc.charName || rt?.charName || acc.username,
+          online: false,
+          ok: false,
+          error: 'offline'
+        };
+      }
+      const res = await handle.evaluate(
+        `window.__VLM_DAILY_REPORT__ ? window.__VLM_DAILY_REPORT__.fetch(${Boolean(force)}) : { ok: false, error: "no_bridge" }`,
+        true,
+        20000
+      ).catch((e) => ({ ok: false, error: String(e?.message || e) }));
+      if (!res || !res.ok) {
+        return {
+          accountId: acc.id,
+          username: acc.username,
+          charName: acc.charName || rt?.charName || acc.username,
+          online: true,
+          ok: false,
+          error: String(res?.error || 'failed')
+        };
+      }
+      return {
+        accountId: acc.id,
+        username: acc.username,
+        charName: res.charName || acc.charName || rt?.charName || acc.username,
+        online: true,
+        ...res
+      };
+    }));
+
+    const spentMap = new Map();
+    const earnedMap = new Map();
+    const shardMap = new Map();
+    let spentTotal = 0;
+    let earnedTotal = 0;
+    let shardTotal = 0;
+    let towerToday = 0;
+    let towerLimit = 0;
+    let towerBest = 0;
+    const bossEntries = [];
+
+    for (const r of accounts) {
+      if (!r || !r.ok) continue;
+      spentTotal += Number(r.knbSpent?.total) || 0;
+      for (const it of (Array.isArray(r.knbSpent?.items) ? r.knbSpent.items : [])) {
+        spentMap.set(it.source, (spentMap.get(it.source) || 0) + (Number(it.amount) || 0));
+      }
+      earnedTotal += Number(r.knbEarned?.total) || 0;
+      for (const it of (Array.isArray(r.knbEarned?.items) ? r.knbEarned.items : [])) {
+        earnedMap.set(it.source, (earnedMap.get(it.source) || 0) + (Number(it.amount) || 0));
+      }
+      for (const it of (Array.isArray(r.shards?.items) ? r.shards.items : [])) {
+        const key = `${it.name}||${it.note || 'Khác'}`;
+        const prev = shardMap.get(key) || { name: it.name, count: 0, note: it.note || 'Khác' };
+        prev.count += Number(it.count) || 0;
+        shardMap.set(key, prev);
+        shardTotal += Number(it.count) || 0;
+      }
+      towerToday += Number(r.tower?.today) || 0;
+      towerLimit = Math.max(towerLimit, Number(r.tower?.limit) || 500);
+      towerBest = Math.max(towerBest, Number(r.tower?.best) || 0);
+      if (r.worldBoss && typeof r.worldBoss === 'object' && Object.keys(r.worldBoss).length > 0) {
+        bossEntries.push({ charName: r.charName, slots: r.worldBoss });
+      }
+    }
+
+    return {
+      ok: true,
+      scope: (!accountId || accountId === 'ALL') ? 'ALL' : accountId,
+      vnDate,
+      accounts,
+      aggregate: {
+        onlineCount: accounts.filter((a) => a.ok).length,
+        totalCount: accounts.length,
+        knbSpent: {
+          total: spentTotal,
+          items: [...spentMap.entries()].map(([source, amount]) => ({ source, amount })).sort((a, b) => b.amount - a.amount)
+        },
+        knbEarned: {
+          total: earnedTotal,
+          items: [...earnedMap.entries()].map(([source, amount]) => ({ source, amount })).sort((a, b) => b.amount - a.amount)
+        },
+        tower: { today: towerToday, limit: towerLimit || 500, best: towerBest },
+        shards: {
+          total: shardTotal,
+          items: [...shardMap.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+        },
+        worldBoss: bossEntries
+      }
+    };
+  }
+
   async refreshVuotAiState() {
     const cfg = this._getVuotAiConfig();
     const { leaderId, memberIds } = this._getVuotAiTeam(cfg);

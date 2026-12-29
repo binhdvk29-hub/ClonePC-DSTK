@@ -133,6 +133,13 @@ export function createDashboardServer({ store, coordinator, shutdownToken = '', 
         return sendJson(res, 200, coordinator.getDashboardSnapshot());
       }
 
+      if (m === 'GET' && p === '/api/daily-report') {
+        const accId = url.searchParams.get('accountId') || 'ALL';
+        const force = url.searchParams.get('force') === '1' || url.searchParams.get('force') === 'true';
+        const report = await coordinator.getDailyReport(accId, force);
+        return sendJson(res, 200, report);
+      }
+
       // System controls
       if (m === 'POST' && p === '/api/system/start-all') {
         await coordinator.startAllWithShiftPlan();

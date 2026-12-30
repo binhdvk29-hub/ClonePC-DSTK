@@ -2136,6 +2136,25 @@ export class Coordinator extends EventEmitter {
       }
       if (typeof msg.data.treeContributed === 'number') rt.treeContributed = msg.data.treeContributed;
       if (typeof msg.data.treeMinimum === 'number') rt.treeMinimum = msg.data.treeMinimum;
+      if (msg.data.ghSummary && typeof msg.data.ghSummary === 'object') {
+        rt.ghSummary = msg.data.ghSummary;
+        if ((Array.isArray(msg.data.ghSummary.specials) && msg.data.ghSummary.specials.length > 0) ||
+            (Array.isArray(msg.data.ghSummary.choicesShards) && msg.data.ghSummary.choicesShards.length > 0)) {
+          this.latestGhMeta = {
+            specials: msg.data.ghSummary.specials || this.latestGhMeta?.specials || [],
+            choicesShards: msg.data.ghSummary.choicesShards || this.latestGhMeta?.choicesShards || [],
+            phase: msg.data.ghSummary.phase || ''
+          };
+        }
+      }
+      if (msg.data.vaRuns && typeof msg.data.vaRuns === 'object') rt.vaRuns = msg.data.vaRuns;
+      if (typeof msg.data.evGateLocked === 'boolean') rt.evGateLocked = msg.data.evGateLocked;
+      if (msg.data.ghGateUnlocked === true) {
+        const curAccGate = this.store.getAccount(accountId);
+        if (curAccGate && curAccGate.autoConfig && !curAccGate.autoConfig.evGhGateUnlocked) {
+          this.store.updateAccount(accountId, { autoConfig: { ...curAccGate.autoConfig, evGhGateUnlocked: true } });
+        }
+      }
       if (msg.data.adHocWorldBoss && Number(msg.data.adHocWorldBoss.startsAt) > 0) {
         const prevStart = Number(this._adHocBossWindow?.startsAt) || 0;
         const newStart = Number(msg.data.adHocWorldBoss.startsAt);
@@ -4270,6 +4289,9 @@ export class Coordinator extends EventEmitter {
           christmasShop: rt.christmasShop || rt.telemetry?.christmasShop || null,
           treeContributed: typeof rt.treeContributed === 'number' ? rt.treeContributed : null,
           treeMinimum: typeof rt.treeMinimum === 'number' ? rt.treeMinimum : null,
+          ghSummary: rt.ghSummary || rt.telemetry?.ghSummary || null,
+          vaRuns: rt.vaRuns || rt.telemetry?.vaRuns || null,
+          evGateLocked: Boolean(rt.evGateLocked || rt.telemetry?.evGateLocked),
           mapName: rt.mapName,
           actionStatus: rt.actionStatus,
           telemetry: rt.telemetry,
@@ -4431,6 +4453,7 @@ export class Coordinator extends EventEmitter {
       vuotAiHistory: this.store.listVuotAiHistory(),
       hkmpShards: this._hkmpShardReport,
       latestChristmasShop: this.latestChristmasShop || [],
+      latestGhMeta: this.latestGhMeta || { specials: [], choicesShards: [] },
       queueSummary: {
         vnDate,
         schedulerMode: settings.schedulerMode || 'DYNAMIC_QUEUE',
@@ -5889,6 +5912,22 @@ export class Coordinator extends EventEmitter {
     return Boolean(this._isMemberInRoom(sn, code) && !sn.inTower && !sn.inDungeon);
   }
 
+  async unlockEvSeedGate(accountId) {
+    const targets = accountId
+      ? [this.store.getAccount(accountId)].filter(Boolean)
+      : this.store.listAccounts();
+    for (const acc of targets) {
+      const nextAuto = { ...(acc.autoConfig || {}), evGhGateUnlocked: true };
+      this.store.updateAccount(acc.id, { autoConfig: nextAuto });
+      const rt = this.workers.get(acc.id);
+      if (rt) rt.evGateLocked = false;
+      await this.pushAutoConfigToAccount(acc.id).catch(() => {});
+      this._log(acc.id, '🔓 Đã mở khóa thủ công EV Hái Quả Hoàng Kim (bỏ qua chờ 8h Gieo cây).', 'info');
+    }
+    this._scheduleStateBroadcast();
+    return { ok: true, count: targets.length };
+  }
+
   async getDailyReport(accountId = 'ALL', force = false) {
     const { vnDate } = getVnClock();
     const allAccs = this.store.listAccounts();
@@ -5942,10 +5981,22 @@ export class Coordinator extends EventEmitter {
     let towerToday = 0;
     let towerLimit = 0;
     let towerBest = 0;
+    let vaFree = 0;
+    let vaFreeLimit = 0;
+    let vaPaid = 0;
+    let vaPaidLimit = 0;
+    let vaRunsCount = 0;
     const bossEntries = [];
 
     for (const r of accounts) {
       if (!r || !r.ok) continue;
+      if (r.vaRuns && typeof r.vaRuns === 'object') {
+        vaFree += Number(r.vaRuns.free) || 0;
+        vaFreeLimit += Number(r.vaRuns.freeLimit) || 0;
+        vaPaid += Number(r.vaRuns.paid) || 0;
+        vaPaidLimit += Number(r.vaRuns.paidLimit) || 0;
+        vaRunsCount++;
+      }
       spentTotal += Number(r.knbSpent?.total) || 0;
       for (const it of (Array.isArray(r.knbSpent?.items) ? r.knbSpent.items : [])) {
         spentMap.set(it.source, (spentMap.get(it.source) || 0) + (Number(it.amount) || 0));
@@ -5986,6 +6037,7 @@ export class Coordinator extends EventEmitter {
           items: [...earnedMap.entries()].map(([source, amount]) => ({ source, amount })).sort((a, b) => b.amount - a.amount)
         },
         tower: { today: towerToday, limit: towerLimit || 500, best: towerBest },
+        vaRuns: vaRunsCount > 0 ? { free: vaFree, freeLimit: vaFreeLimit, paid: vaPaid, paidLimit: vaPaidLimit, count: vaRunsCount } : null,
         shards: {
           total: shardTotal,
           items: [...shardMap.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))

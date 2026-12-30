@@ -223,7 +223,17 @@ export function defaultAutoConfig(role = 'CLONE') {
     evChristmasShopItems: [],
     evChristmasContribute: false,
     evChristmasContributeTarget: 0,
-    evSeasonalExchange: false
+    evSeasonalExchange: false,
+    evGhHarvestEnabled: false,
+    evGhHarvestMode: 'free',
+    evGhFreeWaitFull: false,
+    evGhKnbTiers: [],
+    evGhKnbShard: '',
+    evGhKnbFallbackFree: true,
+    evGhAutoTasks: false,
+    evGhAutoUpgrade: false,
+    evGhUpgradeUseRare: false,
+    evGhGateUnlocked: false
   };
 }
 
@@ -327,7 +337,17 @@ export function compactFarmPreset() {
     evChristmasShopItems: [],
     evChristmasContribute: false,
     evChristmasContributeTarget: 0,
-    evSeasonalExchange: false
+    evSeasonalExchange: false,
+    evGhHarvestEnabled: false,
+    evGhHarvestMode: 'free',
+    evGhFreeWaitFull: false,
+    evGhKnbTiers: [],
+    evGhKnbShard: '',
+    evGhKnbFallbackFree: true,
+    evGhAutoTasks: false,
+    evGhAutoUpgrade: false,
+    evGhUpgradeUseRare: false,
+    evGhGateUnlocked: false
   };
 }
 

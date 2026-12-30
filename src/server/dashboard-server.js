@@ -464,6 +464,12 @@ export function createDashboardServer({ store, coordinator, shutdownToken = '', 
         broadcast('state', coordinator.getDashboardSnapshot());
         return sendJson(res, 200, r);
       }
+      if (m === 'POST' && p === '/api/ev/unlock-gate') {
+        const body = await readJsonBody(req).catch(() => ({}));
+        const r = await coordinator.unlockEvSeedGate(body.accountId || '');
+        broadcast('state', coordinator.getDashboardSnapshot());
+        return sendJson(res, 200, r);
+      }
       if (m === 'POST' && p === '/api/vuotai/open-chests') {
         const body = await readJsonBody(req).catch(() => ({}));
         const r = await coordinator.openVuotAiChests(Number(body.count) || 1);

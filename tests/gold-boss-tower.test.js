@@ -112,3 +112,42 @@ test('live.goldBoss persists 5/5 in localStorage across reload and blocks stale 
   assert.equal(res4.done, false);
   assert.equal(res4.kills, 0);
 });
+
+test('afterDailyMode and thap stay synchronized in store, shift-scheduler, and autopilot', async () => {
+  const { normalizeAccount } = await import('../src/config/store.js');
+  const { accountWantsTower } = await import('../src/core/shift-scheduler.js');
+
+  // Legacy mismatched account (UI showed TOWER while afterDailyMode was farm) -> reconciles to tower
+  const legacy = normalizeAccount({
+    username: 'u1',
+    autoConfig: { afterDailyMode: 'farm', thap: true, afterDailyFarm: true, afterDailyEnabled: true }
+  });
+  assert.equal(legacy.autoConfig.afterDailyMode, 'tower');
+  assert.equal(legacy.autoConfig.thap, true);
+  assert.equal(legacy.autoConfig.afterDailyFarm, false);
+  assert.equal(accountWantsTower(legacy), true);
+
+  // Explicit switch back to farm on UI -> respects farm
+  const switchedFarm = normalizeAccount(
+    { username: 'u1', autoConfig: { afterDailyMode: 'farm', thap: false, afterDailyFarm: true } },
+    legacy
+  );
+  assert.equal(switchedFarm.autoConfig.afterDailyMode, 'farm');
+  assert.equal(switchedFarm.autoConfig.thap, false);
+  assert.equal(switchedFarm.autoConfig.afterDailyFarm, true);
+  assert.equal(accountWantsTower(switchedFarm), false);
+
+  // Explicit afterDailyMode: 'tower' alone is recognized by accountWantsTower
+  assert.equal(accountWantsTower({ autoConfig: { afterDailyMode: 'tower', thap: false, afterDailyFarm: true } }), true);
+
+  // Autopilot static guards
+  const tpl = fs.readFileSync(path.join(ROOT, 'src', 'inject', 'autopilot-template.js'), 'utf8');
+  assert.match(tpl, /gbUnknownSince:\s*0/);
+  assert.match(tpl, /Date\.now\(\) - state\.gbUnknownSince >= 45000/);
+  assert.match(tpl, /const forceGbMapFix = Boolean\(ap\.doFieldGoldBoss !== false && live\?\.goldBoss\?\.wait === 'map'\);/);
+  assert.match(tpl, /setAction\(`Đang Luyện công \(\$\{mapLabel\}\)\$\{cdSuffix\}`\)/);
+  assert.match(tpl, /Chờ vào Tháp \(\$\{etRes\.reason \|\| 'busy'\}\)/);
+  assert.match(tpl, /if \(szRes && szRes\.ok === false\)/);
+  const directExtraBlock = tpl.slice(tpl.indexOf('const canDirectExtra ='), tpl.indexOf('const canDirectExtra =') + 260);
+  assert.ok(!directExtraBlock.includes('!overlayBusy'), 'canDirectExtra must not be blocked by #modal overlayBusy');
+});

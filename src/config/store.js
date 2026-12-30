@@ -619,6 +619,16 @@ export function normalizeAccount(raw = {}, existing = null) {
     : Math.max(0, Math.min(50000, Math.floor(Number(mergedAuto.towerDailyLimit) || 0)));
   mergedAuto.towerAfterLimitMode = mergedAuto.towerAfterLimitMode === 'keep' ? 'keep' : 'farm';
   mergedAuto.autoTowerEase = Boolean(mergedAuto.autoTowerEase);
+  const rawAutoCfg = (raw.autoConfig && typeof raw.autoConfig === 'object') ? raw.autoConfig : {};
+  const explicitFarmSwitch = rawAutoCfg.afterDailyMode === 'farm' && rawAutoCfg.thap !== true;
+  const wantTowerMode = !explicitFarmSwitch && (
+    rawAutoCfg.afterDailyMode === 'tower' ||
+    mergedAuto.afterDailyMode === 'tower' ||
+    mergedAuto.thap === true
+  );
+  mergedAuto.afterDailyMode = wantTowerMode ? 'tower' : 'farm';
+  mergedAuto.thap = wantTowerMode;
+  mergedAuto.afterDailyFarm = !wantTowerMode;
   mergedAuto.evChristmasShopItems = Array.isArray(mergedAuto.evChristmasShopItems)
     ? [...new Set(mergedAuto.evChristmasShopItems.map((x) => String(x || '').trim()).filter(Boolean))]
     : [];

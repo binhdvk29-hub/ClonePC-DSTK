@@ -246,7 +246,7 @@ export function getBossHkWindow(nowMs = Date.now(), { prepMinutes = 3, durationM
 
 export function accountWantsTower(account) {
   const ac = account?.autoConfig || {};
-  return Boolean(ac.thapNeDon || (ac.afterDailyEnabled && ac.thap && !ac.afterDailyFarm));
+  return Boolean(ac.thapNeDon || ac.afterDailyMode === 'tower' || (ac.afterDailyEnabled !== false && ac.thap && !ac.afterDailyFarm));
 }
 
 export function accountNeedsPhase1Daily(account, vnDate) {
@@ -382,7 +382,7 @@ export function isDaTauRequiredNow(ac = {}, nowMs = Date.now()) {
 export function evaluateAccountFarmDone({ account, runtime, settings, vnDate, nowMs = Date.now(), deferTower = false }) {
   const wantsTower = accountWantsTower(account);
   const onlyTower = Boolean(account?.autoConfig?.thapNeDon);
-  const afterTower = !onlyTower && Boolean(account?.autoConfig?.afterDailyEnabled && account?.autoConfig?.thap && !account?.autoConfig?.afterDailyFarm);
+  const afterTower = !onlyTower && Boolean(account?.autoConfig?.afterDailyMode === 'tower' || (account?.autoConfig?.afterDailyEnabled && account?.autoConfig?.thap && !account?.autoConfig?.afterDailyFarm));
   const towerDonePersisted = account?.dailyProgress?.towerDoneDate === vnDate;
 
   if (account?.dailyProgress?.farmDoneDate && account.dailyProgress.farmDoneDate === vnDate) {

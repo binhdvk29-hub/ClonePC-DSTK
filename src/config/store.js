@@ -1603,6 +1603,14 @@ export class ConfigStore {
       dp.towerDoneDate = '';
       changed = true;
     }
+    if (dp.towerServerCappedDate) {
+      dp.towerServerCappedDate = '';
+      changed = true;
+    }
+    if (dp.towerServerCapCount) {
+      dp.towerServerCapCount = 0;
+      changed = true;
+    }
     if (acc.autoConfig?.thapNeDon && dp.farmDoneDate) {
       dp.farmDoneDate = '';
       changed = true;

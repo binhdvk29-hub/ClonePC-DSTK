@@ -2187,14 +2187,20 @@ export class Coordinator extends EventEmitter {
     }
 
     // Tự chữa cờ sai đã lưu trước đó nếu server xác nhận hôm nay chưa đủ ngưỡng
-    if (serverConfirmed && rawToday >= 0 && rawToday < effectiveCap) {
-      if (acc?.dailyProgress?.towerDoneDate === vnDate) {
-        this.store.clearAccountTowerDone(accountId, { floorToday: rawToday, absFloor: rawAbs > 0 ? rawAbs : null });
-        this._log(accountId, `🔧 [${acc.username}] Đồng bộ lại bộ đếm Tháp từ server: ${rawToday}/${effectiveCap} tầng (gỡ trạng thái xong ảo)!`, 'warn');
+    const paidTodaySrv = (typeof tel.towerPaidToday === 'number' && Number.isFinite(tel.towerPaidToday) && tel.towerPaidToday >= 0)
+      ? Math.floor(tel.towerPaidToday)
+      : -1;
+    const effectiveServerToday = rawToday >= 0 ? rawToday : paidTodaySrv;
+    const serverExplicitlyUnderLimit = Boolean(serverConfirmed && paidTodaySrv >= 0 && paidLimit > 0 && paidTodaySrv < paidLimit);
+    if (serverConfirmed && effectiveServerToday >= 0 && effectiveServerToday < effectiveCap) {
+      if (acc?.dailyProgress?.towerDoneDate === vnDate || acc?.dailyProgress?.towerServerCappedDate === vnDate) {
+        this.store.clearAccountTowerDone(accountId, { floorToday: effectiveServerToday, absFloor: rawAbs > 0 ? rawAbs : null });
+        this._log(accountId, `🔧 [${acc.username}] Đồng bộ lại bộ đếm Tháp từ server: ${effectiveServerToday}/${effectiveCap} tầng (gỡ trạng thái đủ/khóa Tháp ảo)!`, 'warn');
+        this.pushAutoConfigToRunning(accountId).catch(() => {});
       }
     }
 
-    if (tel.towerDailyCapped === true) {
+    if (tel.towerDailyCapped === true && !serverExplicitlyUnderLimit) {
       const rawCap = Math.floor(Number(tel.towerDailyCapCount) || 0);
       const capCnt = rawCap > 0 ? rawCap : (paidLimit > 0 ? paidLimit : 500);
       if (acc?.dailyProgress?.towerServerCappedDate !== vnDate || (acc?.dailyProgress?.towerServerCapCount || 0) < capCnt) {

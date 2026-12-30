@@ -151,3 +151,65 @@ test('afterDailyMode and thap stay synchronized in store, shift-scheduler, and a
   const directExtraBlock = tpl.slice(tpl.indexOf('const canDirectExtra ='), tpl.indexOf('const canDirectExtra =') + 260);
   assert.ok(!directExtraBlock.includes('!overlayBusy'), 'canDirectExtra must not be blocked by #modal overlayBusy');
 });
+
+test('stale vlm_tower_srv_cap_v1 and _towerServerCappedDate never override live paidToday < paidLimit', async () => {
+  const gp = fs.readFileSync(path.join(ROOT, 'src', 'inject', 'game-patcher.js'), 'utf8');
+  const tpl = fs.readFileSync(path.join(ROOT, 'src', 'inject', 'autopilot-template.js'), 'utf8');
+  const vnDay = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+
+  // 1) __VLM_SAVE_TOWER_PAID__(0, 500, 2389) clears stale cap localStorage & global
+  const saveStart = gp.indexOf('window.__VLM_SAVE_TOWER_PAID__ = function');
+  const saveEnd = gp.indexOf('\nwindow.__VLM_SYNC_TOWER_PAID__', saveStart);
+  assert.ok(saveStart > 0 && saveEnd > saveStart);
+  const storeMap = new Map([['vlm_tower_srv_cap_v1_c1', JSON.stringify({ cid: 'c1', count: 500, day: vnDay })]]);
+  const lsMock = {
+    getItem: (k) => storeMap.has(k) ? storeMap.get(k) : null,
+    setItem: (k, v) => storeMap.set(k, String(v)),
+    removeItem: (k) => storeMap.delete(k)
+  };
+  const winMock = { __VLM_TOWER_DAILY_CAPPED__: { cid: 'c1', count: 500, day: vnDay } };
+  vm.runInNewContext(gp.slice(saveStart, saveEnd), { window: winMock, o: { characterId: 'c1', name: 'Hero' }, localStorage: lsMock });
+  winMock.__VLM_SAVE_TOWER_PAID__(0, 500, 2389);
+  assert.equal(storeMap.has('vlm_tower_srv_cap_v1_c1'), false, 'stale vlm_tower_srv_cap_v1 must be removed when paidToday < paidLimit');
+  assert.equal(winMock.__VLM_TOWER_DAILY_CAPPED__, null);
+
+  // 2) getLive().towerDailyCapped trusts live __tp (0/500) even if stale srv_cap is still in localStorage
+  const capStart = gp.indexOf('towerDailyCapped: Boolean((() => {');
+  const capEnd = gp.indexOf('\n      towerDailyCapCount:', capStart);
+  assert.ok(capStart > 0 && capEnd > capStart);
+  const capExpr = gp.slice(capStart + 'towerDailyCapped: '.length, capEnd).replace(/,\s*$/, '');
+  const storeMap2 = new Map([
+    ['vlm_tower_srv_cap_v1_c1', JSON.stringify({ cid: 'c1', count: 500, day: vnDay })],
+    ['vlm_tower_paid_v1_c1', JSON.stringify({ cid: 'c1', day: vnDay, paidToday: 0, paidLimit: 500, baseBest: 2389 })]
+  ]);
+  const cappedLive = vm.runInNewContext(capExpr, {
+    window: {},
+    o: { characterId: 'c1', name: 'Hero' },
+    localStorage: { getItem: (k) => storeMap2.has(k) ? storeMap2.get(k) : null }
+  });
+  assert.equal(cappedLive, false, 'live 0/500 must override stale srv_cap in localStorage');
+
+  // 3) evalTowerDailyLimit ignores stale _towerServerCappedDate when live paidToday < paidLimit
+  assert.match(tpl, /const hasServerPaid = paidToday >= 0 && paidLimit > 0;/);
+  assert.match(tpl, /towerToday: typeof state\.lastTowerToday === 'number'/);
+  assert.ok(!tpl.slice(tpl.indexOf('var lastTelemetryAt = 0;')).includes('evalTowerDailyLimit('), 'outer telemetry block must not call IIFE-scoped evalTowerDailyLimit');
+
+  // 4) store.clearAccountTowerDone clears towerServerCappedDate and towerServerCapCount
+  const osMod = await import('node:os');
+  const { ConfigStore } = await import('../src/config/store.js');
+  const tmp = fs.mkdtempSync(path.join(osMod.tmpdir(), 'vlm-tower-cap-'));
+  try {
+    const cs = new ConfigStore(tmp);
+    cs.load();
+    const acc = cs.upsertAccount({ username: 'captest', charName: 'Hero', role: 'CLONE' });
+    cs.updateAccountTowerMetrics(acc.id, { serverCappedDate: vnDay, serverCapCount: 500, floorToday: 0, absFloor: 2389, floorDate: vnDay });
+    cs.markAccountTowerDone(acc.id, vnDay);
+    cs.clearAccountTowerDone(acc.id, { floorToday: 0, absFloor: 2389 });
+    const after = cs.getAccount(acc.id);
+    assert.equal(after.dailyProgress.towerDoneDate, '');
+    assert.equal(after.dailyProgress.towerServerCappedDate, '');
+    assert.equal(after.dailyProgress.towerServerCapCount, 0);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

@@ -25,6 +25,9 @@ test('live.goldBoss persists 5/5 in localStorage across reload and blocks stale 
 
   const tpl = fs.readFileSync(path.join(ROOT, 'src', 'inject', 'autopilot-template.js'), 'utf8');
   assert.match(tpl, /const needEnterTower = currentMode !== 'tower'/);
+  assert.match(tpl, /actionsTower\.enterTower\(\)/);
+  assert.match(src, /enterTower:\s*function\s*\(\)/);
+  assert.match(src, /var dm = txt\.match\(\/\(\\\\d\+\)\\\\s\*\\\\\/\\\\s\*\(\\\\d\+\)\/\)/);
 
   // Extract raw template snippet and unescape JS template literal double-backslashes
   const start = src.indexOf('goldBoss: (function () {');
@@ -76,13 +79,13 @@ test('live.goldBoss persists 5/5 in localStorage across reload and blocks stale 
   assert.equal(res2.active, false);
   assert.equal(res2.kills, 5);
 
-  // Case 3: Hidden chip still containing "đủ 5/5" -> done=true even with fresh empty localStorage
+  // Case 3: Hidden chip containing "5/5" (even without word "đủ") -> done=true even with empty localStorage
   const store3 = new Map();
   const ctx3 = {
     window: { localGameAuth: { user: { id: 'acc2' } } },
     o: { characterId: 'c2', name: 'Hero2' },
     l: { enemies: [] },
-    document: { getElementById: (id) => id === 'goldBossChip' ? chipEl : null },
+    document: { getElementById: (id) => id === 'goldBossChip' ? { hidden: true, textContent: '5/5' } : null },
     localStorage: {
       getItem: (k) => store3.has(k) ? store3.get(k) : null,
       setItem: (k, v) => store3.set(k, String(v))

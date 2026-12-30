@@ -129,3 +129,24 @@ test('Stage 27 reflectSkillMode 150x & Hook B live towerDailyCapNotice work in C
   assert.ok(gp.includes('var towerDailyCapNotice = function (outcome) {'), 'ClonePC missing Hook B towerDailyCapNotice anchor');
   assert.ok(gp.includes('__VLM_TOWER_EASE_DONE__'), 'ClonePC missing ease-done notice capture');
 });
+
+test('Per-member Stage 27 reflectSkillMode normalizes and syncs per account', async () => {
+  const { normalizeVuotAiSettings } = await import('../src/config/store.js');
+  const norm = normalizeVuotAiSettings({
+    reflectSkillMode: '1x',
+    memberReflectSkillModes: { a1: '150x', a2: '3x', a3: 'invalid', '': '1x' }
+  });
+  assert.deepEqual(norm.memberReflectSkillModes, { a1: '150x', a2: '3x' });
+
+  const { Coordinator } = await import('../src/core/coordinator.js');
+  const sent = [];
+  const fakeThis = {
+    _getVuotAiHandle: () => ({
+      evaluate: async (expr) => { sent.push(expr); return { ok: true }; }
+    })
+  };
+  await Coordinator.prototype._syncVuotAiCfg.call(fakeThis, {}, norm, 'a1');
+  await Coordinator.prototype._syncVuotAiCfg.call(fakeThis, {}, norm, 'a3');
+  assert.ok(sent[0].includes('"reflectSkillMode":"150x"'));
+  assert.ok(sent[1].includes('"reflectSkillMode":"1x"'));
+});

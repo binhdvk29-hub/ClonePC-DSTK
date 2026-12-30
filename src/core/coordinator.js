@@ -5841,13 +5841,20 @@ export class Coordinator extends EventEmitter {
     return { ok: issues.length === 0, issues, warnings, leaderId, memberIds, vnDate };
   }
 
-  async _syncVuotAiCfg(rt, cfg) {
+  async _syncVuotAiCfg(rt, cfg, accountId = '') {
     const handle = this._getVuotAiHandle(rt);
     if (!handle) return;
+    const accId = String(accountId || rt?.accountId || rt?.id || '');
+    const accOverride = accId && cfg?.memberReflectSkillModes && typeof cfg.memberReflectSkillModes === 'object'
+      ? String(cfg.memberReflectSkillModes[accId] || '')
+      : '';
+    const effReflectMode = ['auto', '1x', '3x', '150x'].includes(accOverride)
+      ? accOverride
+      : (['auto', '1x', '3x', '150x'].includes(cfg.reflectSkillMode) ? cfg.reflectSkillMode : 'auto');
     const payload = JSON.stringify({
       followLeader: cfg.followLeader !== false,
       autoAntiReflect: cfg.autoAntiReflect !== false,
-      reflectSkillMode: ['auto', '1x', '3x', '150x'].includes(cfg.reflectSkillMode) ? cfg.reflectSkillMode : 'auto',
+      reflectSkillMode: effReflectMode,
       potHpPct: Math.max(50, Math.min(95, Number(cfg.potHpPct) || 95))
     });
     await handle.evaluate(`window.__VLM_VUOT_AI__ && window.__VLM_VUOT_AI__.setCfg(${payload})`).catch(() => null);
@@ -5999,7 +6006,7 @@ export class Coordinator extends EventEmitter {
     await Promise.all(scanIds.map(async (id) => {
       const rt = this.workers.get(id);
       if (this._isVuotAiOnline(rt) && this._getVuotAiHandle(rt)) {
-        await this._syncVuotAiCfg(rt, cfg);
+        await this._syncVuotAiCfg(rt, cfg, id);
         const snap = await this._evalVuotAi(id, 'window.__VLM_VUOT_AI__ ? window.__VLM_VUOT_AI__.getSnapshot() : { ok: false, error: "no_bridge" }');
         if (snap && snap.ok && typeof snap.knb === 'number') rt.knb = snap.knb;
         snapshots[id] = snap && typeof snap === 'object' ? { ...snap } : { ok: false, error: 'invalid_snapshot' };
@@ -6255,7 +6262,7 @@ export class Coordinator extends EventEmitter {
     const liveSnaps = {};
     for (let attempt = 1; attempt <= 3; attempt++) {
       for (const id of memberIds) {
-        await this._syncVuotAiCfg(this.workers.get(id), cfg);
+        await this._syncVuotAiCfg(this.workers.get(id), cfg, id);
         await this._evalVuotAi(id, 'window.__VLM_VUOT_AI__ && window.__VLM_VUOT_AI__.leaveInstances()');
       }
       await new Promise((r) => setTimeout(r, 1200));
@@ -6497,7 +6504,7 @@ export class Coordinator extends EventEmitter {
       const rt = this.workers.get(id);
       if (this._isVuotAiOnline(rt)) {
         const sn = cur.snapshots?.[id] || {};
-        await this._syncVuotAiCfg(rt, cfg);
+        await this._syncVuotAiCfg(rt, cfg, id);
         if (sn.inTower || sn.inDungeon) {
           await this._evalVuotAi(id, 'window.__VLM_VUOT_AI__ && window.__VLM_VUOT_AI__.leaveInstances()');
         }
@@ -6523,7 +6530,7 @@ export class Coordinator extends EventEmitter {
       let stillStuck = false;
       let lastSn = null;
       for (let attempt = 1; attempt <= 3; attempt++) {
-        await this._syncVuotAiCfg(rt, cfg);
+        await this._syncVuotAiCfg(rt, cfg, id);
         await this._evalVuotAi(id, 'window.__VLM_VUOT_AI__ && window.__VLM_VUOT_AI__.leaveInstances()');
         await new Promise((r) => setTimeout(r, 1200));
         const sn = await this._evalVuotAi(id, 'window.__VLM_VUOT_AI__ ? window.__VLM_VUOT_AI__.getSnapshot() : { ok: false }');
@@ -6620,7 +6627,7 @@ export class Coordinator extends EventEmitter {
       this.vuotAiState.stepText = `Đang đưa ${toJoin.length} acc về Biện Kinh & nhập mã ${code} (bỏ qua ${alreadyIn.length} acc đã trong phòng)...`;
       this._emitState();
       for (const id of toJoin) {
-        await this._syncVuotAiCfg(this.workers.get(id), cfg);
+        await this._syncVuotAiCfg(this.workers.get(id), cfg, id);
         await this._evalVuotAi(id, 'window.__VLM_VUOT_AI__ && window.__VLM_VUOT_AI__.leaveInstances()');
       }
       await new Promise((r) => setTimeout(r, 800));

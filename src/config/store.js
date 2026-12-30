@@ -372,6 +372,7 @@ export function defaultVuotAiSettings() {
     followLeader: true,
     autoAntiReflect: true,
     reflectSkillMode: 'auto',
+    memberReflectSkillModes: {},
     autoClaimXpAndMail: true,
     autoOpenChests: false,
     autoUnlockAndFunnel: true,
@@ -392,6 +393,14 @@ export function normalizeVuotAiSettings(raw = {}, base = null) {
     : [];
   const rawExpCap = Number(src.chestMaxExpPctPerDay);
   const chestMaxExpPctPerDay = Number.isFinite(rawExpCap) ? Math.max(0, Math.min(100, Math.floor(rawExpCap))) : 95;
+  const cleanMemberModes = {};
+  if (src.memberReflectSkillModes && typeof src.memberReflectSkillModes === 'object' && !Array.isArray(src.memberReflectSkillModes)) {
+    for (const [k, v] of Object.entries(src.memberReflectSkillModes)) {
+      const key = String(k || '').trim();
+      const val = String(v || '').trim();
+      if (key && ['auto', '1x', '3x', '150x'].includes(val)) cleanMemberModes[key] = val;
+    }
+  }
   return {
     enabled: Boolean(src.enabled),
     scheduleMode: rawMode === 'MANUAL' ? 'MANUAL' : 'TIME',
@@ -404,6 +413,7 @@ export function normalizeVuotAiSettings(raw = {}, base = null) {
     followLeader: src.followLeader !== false,
     autoAntiReflect: src.autoAntiReflect !== false,
     reflectSkillMode: ['auto', '1x', '3x', '150x'].includes(String(src.reflectSkillMode || 'auto')) ? String(src.reflectSkillMode || 'auto') : 'auto',
+    memberReflectSkillModes: cleanMemberModes,
     autoClaimXpAndMail: src.autoClaimXpAndMail !== false,
     autoOpenChests: Boolean(src.autoOpenChests),
     autoUnlockAndFunnel: src.autoUnlockAndFunnel !== false,

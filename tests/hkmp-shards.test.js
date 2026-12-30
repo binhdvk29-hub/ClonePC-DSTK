@@ -2,7 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs';
-import { aggregateHkmpShards, planHkmpPackBatches, resolveHkmpFactionTargets, classifyHkmpBagPacks, isServerMailLimitError, sortHkmpItemsByPriority } from '../src/core/coordinator.js';
+import {
+  aggregateHkmpShards,
+  planHkmpPackBatches,
+  planHkmpConsolidatedWaves,
+  resolveHkmpFactionTargets,
+  resolveHkmpSetGrp,
+  matchesHkmpFilter,
+  HKMP_FACTION_SETS,
+  MAX_HKMP_ITEMS_PER_MAIL,
+  classifyHkmpBagPacks,
+  isServerMailLimitError,
+  sortHkmpItemsByPriority
+} from '../src/core/coordinator.js';
 
 function loadExtrasBridge(ctxOverrides = {}) {
   const src = fs.readFileSync(new URL('../src/inject/game-patcher.js', import.meta.url), 'utf8');
@@ -440,4 +452,125 @@ test('sortHkmpItemsByPriority ranks craftable-now > extra-set > near-complete > 
   assert.ok(coordSrc.includes('this._horseShareBusy || this._interAccountTransferBusy'));
   assert.ok(coordSrc.includes('this._hkmpShardBusy || this._interAccountTransferBusy'));
   assert.ok(coordSrc.includes('orderedSnaps'));
+});
+
+test('HKMP_FACTION_SETS covers 10 factions / 28 sets and matchesHkmpFilter handles grp, faction, and legacy variants', () => {
+  assert.equal(MAX_HKMP_ITEMS_PER_MAIL, 10);
+  assert.equal(HKMP_FACTION_SETS.length, 10);
+  const allGrps = HKMP_FACTION_SETS.flatMap((f) => f.sets.map((s) => s.grp)).sort((a, b) => a - b);
+  assert.deepEqual(allGrps, Array.from({ length: 28 }, (_, i) => i + 1));
+
+  assert.equal(resolveHkmpSetGrp({ name: 'Lăng Nhạc Thái Cực Kiếm', grp: 24 }), 24);
+  assert.equal(resolveHkmpSetGrp({ name: 'Thê Hoàng Băng Tuy Cẩm Uyển' }), 10);
+  assert.equal(resolveHkmpSetGrp({ name: 'Ô Lung Xích Hạt Bí Trang' }), 12);
+  assert.equal(resolveHkmpSetGrp({ name: 'Hãm Thiên Thừa Long Chiến Ngoa' }), 4);
+  assert.equal(resolveHkmpSetGrp({ name: 'Chú Phọc Phá Giáp Đầu Hoàn' }), 14);
+  assert.equal(resolveHkmpSetGrp({ name: 'Vụ Hoan Tùng Phong Tuyết ảnh Ngoa' }), 28);
+
+  // Filter by faction
+  assert.equal(matchesHkmpFilter({ name: 'Lăng Nhạc Thái Cực Kiếm', faction: 'Võ Đang phái', grp: 24 }, { faction: 'Võ Đang phái', grps: [] }), true);
+  assert.equal(matchesHkmpFilter({ name: 'Cập Phong Chân Vũ Kiếm', faction: 'Võ Đang', grp: 0 }, { faction: 'Võ Đang phái', grps: [] }), true);
+  assert.equal(matchesHkmpFilter({ name: 'Mộng Long Chính Hồng Tăng Mão', faction: 'Thiếu Lâm phái', grp: 1 }, { faction: 'Võ Đang phái', grps: [] }), false);
+
+  // Filter by set grp
+  assert.equal(matchesHkmpFilter({ name: 'Lăng Nhạc Thái Cực Kiếm', faction: 'Võ Đang phái', grp: 24 }, { faction: '', grps: [24] }), true);
+  assert.equal(matchesHkmpFilter({ name: 'Cập Phong Chân Vũ Kiếm', faction: 'Võ Đang phái', grp: 25 }, { faction: '', grps: [24] }), false);
+
+  // classifyHkmpBagPacks leaves non-matching packs untouched
+  const cls = classifyHkmpBagPacks({
+    accountId: 'c1',
+    role: 'CLONE',
+    packed: [
+      { uid: 1, name: 'Lăng Nhạc Thái Cực Kiếm', faction: 'Võ Đang phái', grp: 24, count: 3, locked: false },
+      { uid: 2, name: 'Cập Phong Chân Vũ Kiếm', faction: 'Võ Đang phái', grp: 25, count: 2, locked: true },
+      { uid: 3, name: 'Mộng Long Chính Hồng Tăng Mão', faction: 'Thiếu Lâm phái', grp: 1, count: 4, locked: false }
+    ]
+  }, {
+    mode: 'TO_MAIN',
+    mainAccountId: 'm1',
+    mainCharName: 'MainChar',
+    filter: { faction: '', grps: [24] }
+  });
+  assert.equal(cls.toSendDirect.length, 1);
+  assert.equal(cls.toSendDirect[0].item.uid, 1);
+  assert.equal(cls.toUnlockRepack.length, 0);
+  assert.equal(cls.toUnpackSelf.length, 0);
+});
+
+test('planHkmpConsolidatedWaves merges ready packs + new packs up to 10 items/mail and caps planHkmpPackBatches at 10', () => {
+  // 1. Existing 3 + loose 7 = 1 wave of 10
+  const w1 = planHkmpConsolidatedWaves({
+    readyPacked: [{ uid: 1, name: 'P1', count: 2 }, { uid: 2, name: 'P2', count: 3 }, { uid: 3, name: 'P3', count: 1 }],
+    shards: [
+      { name: 'S1', count: 2 }, { name: 'S2', count: 1 }, { name: 'S3', count: 3 },
+      { name: 'S4', count: 1 }, { name: 'S5', count: 2 }, { name: 'S6', count: 1 }, { name: 'S7', count: 4 }
+    ],
+    freeSlots: 15,
+    reserveSlots: 2
+  });
+  assert.equal(w1.blockedReason, '');
+  assert.equal(w1.waves.length, 1);
+  assert.equal(w1.waves[0].existing.length, 3);
+  assert.equal(w1.waves[0].pack.length, 7);
+
+  // 2. Existing 3 + loose 12 = wave 1 (3+7=10) + wave 2 (0+5=5)
+  const loose12 = Array.from({ length: 12 }, (_, i) => ({ name: `L${i}`, count: 1 }));
+  const w2 = planHkmpConsolidatedWaves({
+    readyPacked: [{ uid: 1, name: 'P1', count: 1 }, { uid: 2, name: 'P2', count: 1 }, { uid: 3, name: 'P3', count: 1 }],
+    shards: loose12,
+    freeSlots: 20,
+    reserveSlots: 2
+  });
+  assert.equal(w2.waves.length, 2);
+  assert.equal(w2.waves[0].existing.length + w2.waves[0].pack.length, 10);
+  assert.equal(w2.waves[1].existing.length + w2.waves[1].pack.length, 5);
+
+  // 3. Duplicate shard names merged before packing
+  const w3 = planHkmpConsolidatedWaves({
+    readyPacked: [],
+    shards: [{ name: 'Dup', count: 4 }, { name: 'Dup', count: 5 }, { name: 'Other', count: 2 }],
+    freeSlots: 10,
+    reserveSlots: 2
+  });
+  assert.equal(w3.waves.length, 1);
+  assert.equal(w3.waves[0].pack.length, 2);
+  assert.equal(w3.waves[0].pack[0].count, 9);
+
+  // 4. Existing > 10 splits strictly into 10 + 3, packRefused stops loose packing
+  const w4 = planHkmpConsolidatedWaves({
+    readyPacked: Array.from({ length: 13 }, (_, i) => ({ uid: i + 1, name: `P${i}`, count: 1 })),
+    shards: [{ name: 'S1', count: 3 }],
+    freeSlots: 10,
+    reserveSlots: 2,
+    packRefused: true
+  });
+  assert.equal(w4.blockedReason, 'pack_refused');
+  assert.equal(w4.waves.length, 2);
+  assert.equal(w4.waves[0].existing.length, 10);
+  assert.equal(w4.waves[1].existing.length, 3);
+  assert.equal(w4.waves[1].pack.length, 0);
+
+  // 5. Tight bag (freeSlots=1) allows packing 1 at a time when no existing pack
+  const w5 = planHkmpConsolidatedWaves({
+    readyPacked: [],
+    shards: [{ name: 'A', count: 2 }, { name: 'B', count: 3 }],
+    freeSlots: 1,
+    reserveSlots: 2
+  });
+  assert.equal(w5.blockedReason, '');
+  assert.equal(w5.waves.length, 2);
+  assert.equal(w5.waves[0].pack.length, 1);
+
+  // 6. planHkmpPackBatches hard-caps at 10 even if caller passes 20
+  const capped = planHkmpPackBatches({
+    shards: Array.from({ length: 12 }, (_, i) => ({ name: `K${i}`, count: 1 })),
+    existingPacked: Array.from({ length: 12 }, (_, i) => ({ uid: `u${i}`, name: `E${i}`, count: 1 })),
+    freeSlots: 30,
+    reserveSlots: 2,
+    maxItemsPerMail: 20
+  });
+  assert.equal(capped.preSendMailBatches[0].length, 10);
+  assert.equal(capped.preSendMailBatches[1].length, 2);
+  assert.equal(capped.packBatches[0].length, 10);
+  assert.equal(capped.packBatches[1].length, 2);
 });

@@ -356,6 +356,34 @@ export function pickExcessHorsesToSell(snapshots, { allEnabledCount = 0, sentUid
   return sellPlan;
 }
 
+export const MAX_HKMP_ITEMS_PER_MAIL = 10;
+
+export const HKMP_FACTION_SETS = [
+  { faction: 'Thiếu Lâm phái', sets: [{ grp: 1, name: 'Mộng Long' }, { grp: 2, name: 'Phục Ma' }, { grp: 3, name: 'Tứ Không' }] },
+  { faction: 'Thiên Vương Bang', sets: [{ grp: 4, name: 'Hám Thiên' }, { grp: 5, name: 'Kế Nghiệp' }, { grp: 6, name: 'Ngự Long' }] },
+  { faction: 'Nga My phái', sets: [{ grp: 7, name: 'Vô Gian' }, { grp: 8, name: 'Vô Ma' }, { grp: 9, name: 'Vô Trần' }] },
+  { faction: 'Thúy Yên môn', sets: [{ grp: 10, name: 'Tê Hoàng' }, { grp: 11, name: 'Bích Hải' }] },
+  { faction: 'Ngũ Độc Giáo', sets: [{ grp: 12, name: 'U Lung' }, { grp: 13, name: 'Minh Ảo' }, { grp: 14, name: 'Chú Phược' }] },
+  { faction: 'Đường Môn', sets: [{ grp: 15, name: 'Băng Hàn' }, { grp: 16, name: 'Thiên Quang' }, { grp: 17, name: 'Sâm Hoang' }, { grp: 18, name: 'Địa Phách' }] },
+  { faction: 'Cái Bang', sets: [{ grp: 19, name: 'Đồng Cừu' }, { grp: 20, name: 'Địch Khái' }] },
+  { faction: 'Thiên Nhẫn Giáo', sets: [{ grp: 21, name: 'Ma Sát' }, { grp: 22, name: 'Ma Hoàng' }, { grp: 23, name: 'Ma Thị' }] },
+  { faction: 'Võ Đang phái', sets: [{ grp: 24, name: 'Lăng Nhạc' }, { grp: 25, name: 'Cập Phong' }] },
+  { faction: 'Côn Lôn phái', sets: [{ grp: 26, name: 'Sương Tinh' }, { grp: 27, name: 'Lôi Khung' }, { grp: 28, name: 'Vụ Ảo' }] }
+];
+
+const HKMP_SET_PREFIX_GRPS = [
+  ['mong long', 1], ['phuc ma', 2], ['tu khong', 3],
+  ['ham thien', 4], ['ke nghiep', 5], ['tuc nghiep', 5], ['bon loi', 5], ['ngu long', 6], ['luong ngan', 6],
+  ['vo gian', 7], ['vo ma', 8], ['vo yem', 8], ['tay tuong', 8], ['vo tran', 9],
+  ['te hoang', 10], ['the hoang', 10], ['bich hai', 11],
+  ['u lung', 12], ['o lung', 12], ['minh ao', 13], ['minh hoan', 13], ['chu phuoc', 14], ['chu phoc', 14],
+  ['bang han', 15], ['thien quang', 16], ['thien ngoa', 16], ['hoa vu', 16], ['sam hoang', 17], ['phi tinh', 17], ['dia phach', 18],
+  ['dong cuu', 19], ['dich khai', 20], ['luc ngoc', 20],
+  ['ma sat', 21], ['u minh', 21], ['ma hoang', 22], ['ma thi', 23],
+  ['lang nhac', 24], ['cap phong', 25], ['chan vu', 25],
+  ['suong tinh', 26], ['thien nien', 26], ['loi khung', 27], ['vu ao', 28], ['vu hoan', 28]
+];
+
 function normHkmpFactionKey(name) {
   return String(name || '')
     .normalize('NFD')
@@ -365,6 +393,115 @@ function normHkmpFactionKey(name) {
     .toLowerCase()
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function normHkmpBaseFactionKey(name) {
+  return normHkmpFactionKey(name).replace(/\s+(phai|bang|giao|mon)$/, '').trim();
+}
+
+export function resolveHkmpSetGrp(item) {
+  const g = Math.floor(Number(item?.grp) || 0);
+  if (g >= 1 && g <= 28) return g;
+  const nm = normHkmpFactionKey(typeof item === 'string' ? item : item?.name);
+  if (!nm) return 0;
+  for (const [prefix, grp] of HKMP_SET_PREFIX_GRPS) {
+    if (nm.startsWith(prefix) || nm.includes(' ' + prefix + ' ')) return grp;
+  }
+  return 0;
+}
+
+export function matchesHkmpFilter(item, filter) {
+  const fFac = normHkmpBaseFactionKey(filter?.faction || '');
+  const fGrps = Array.isArray(filter?.grps)
+    ? filter.grps.map((n) => Math.floor(Number(n) || 0)).filter((n) => n > 0)
+    : [];
+  if (!fFac && fGrps.length === 0) return true;
+  if (!item) return false;
+  const grp = resolveHkmpSetGrp(item);
+  if (fGrps.length > 0) return grp > 0 && fGrps.includes(grp);
+  const itemFac = normHkmpBaseFactionKey(item.faction || '');
+  if (itemFac && (itemFac === fFac || itemFac.startsWith(fFac) || fFac.startsWith(itemFac))) return true;
+  const entry = HKMP_FACTION_SETS.find((f) => normHkmpBaseFactionKey(f.faction) === fFac);
+  if (entry && grp > 0 && entry.sets.some((s) => s.grp === grp)) return true;
+  return false;
+}
+
+function mergeHkmpShardsByName(shards) {
+  const merged = new Map();
+  for (const s of (Array.isArray(shards) ? shards : [])) {
+    if (!s || !s.name) continue;
+    const nm = String(s.name).trim();
+    const cnt = Math.max(0, Math.floor(Number(s.count) || 0));
+    if (!nm || cnt <= 0) continue;
+    const prev = merged.get(nm);
+    if (prev) {
+      prev.count += cnt;
+      if (!prev.cost && Number(s.cost) > 0) prev.cost = Number(s.cost);
+      if (!prev.faction && s.faction) prev.faction = String(s.faction);
+      if (!prev.grp && Number(s.grp) > 0) prev.grp = Number(s.grp);
+    } else {
+      merged.set(nm, {
+        name: nm,
+        count: cnt,
+        cost: Math.max(0, Number(s.cost) || 0),
+        faction: String(s.faction || ''),
+        grp: Number(s.grp) || 0
+      });
+    }
+  }
+  return Array.from(merged.values());
+}
+
+export function planHkmpConsolidatedWaves({
+  readyPacked = [],
+  shards = [],
+  freeSlots = 0,
+  reserveSlots = 2,
+  maxItemsPerMail = MAX_HKMP_ITEMS_PER_MAIL,
+  packRefused = false
+} = {}) {
+  const maxMail = Math.max(1, Math.min(MAX_HKMP_ITEMS_PER_MAIL, Math.floor(Number(maxItemsPerMail) || MAX_HKMP_ITEMS_PER_MAIL)));
+  const reserve = Math.max(0, Math.floor(Number(reserveSlots) || 0));
+  const packedQueue = (Array.isArray(readyPacked) ? readyPacked : [])
+    .filter((p) => p && p.uid != null && (Number(p.count) || 0) > 0);
+  const shardQueue = [];
+  for (const s of mergeHkmpShardsByName(shards)) {
+    let rem = s.count;
+    while (rem > 0) {
+      const take = Math.min(999, rem);
+      shardQueue.push({ name: s.name, count: take, cost: s.cost, faction: s.faction, grp: s.grp });
+      rem -= take;
+    }
+  }
+  const waves = [];
+  let curFree = Math.max(0, Math.floor(Number(freeSlots) || 0));
+  let pi = 0;
+  let si = 0;
+  let blockedReason = '';
+  while (pi < packedQueue.length || si < shardQueue.length) {
+    const existing = packedQueue.slice(pi, pi + maxMail);
+    pi += existing.length;
+    const remCap = maxMail - existing.length;
+    let pack = [];
+    if (remCap > 0 && si < shardQueue.length) {
+      if (packRefused) {
+        blockedReason = 'pack_refused';
+      } else {
+        let canPack = Math.min(remCap, Math.max(0, curFree - reserve));
+        if (canPack === 0 && existing.length === 0 && curFree >= 1) canPack = 1;
+        if (canPack > 0) {
+          pack = shardQueue.slice(si, si + canPack);
+          si += pack.length;
+        } else if (existing.length === 0) {
+          blockedReason = 'bag_full';
+        }
+      }
+    }
+    if (existing.length === 0 && pack.length === 0) break;
+    waves.push({ existing, pack });
+    curFree = Math.max(0, curFree + existing.length);
+  }
+  return { waves, blockedReason };
 }
 
 export function resolveHkmpFactionTargets(accountSnapshots) {
@@ -472,7 +609,8 @@ export function classifyHkmpBagPacks(snap, {
   mode = 'TO_MAIN',
   mainAccountId = '',
   mainCharName = '',
-  factionTargetMap = new Map()
+  factionTargetMap = new Map(),
+  filter = null
 } = {}) {
   const transferMode = String(mode || 'TO_MAIN').toUpperCase() === 'BY_FACTION' ? 'BY_FACTION' : 'TO_MAIN';
   const packed = Array.isArray(snap?.packed) ? snap.packed : [];
@@ -498,6 +636,7 @@ export function classifyHkmpBagPacks(snap, {
 
   for (const p of packed) {
     if (!p || p.uid == null || (Number(p.count) || 0) <= 0) continue;
+    if (!matchesHkmpFilter(p, filter)) continue;
     const target = pickTarget(p.faction);
     if (!target) {
       toUnpackSelf.push(p);
@@ -724,8 +863,8 @@ export function aggregateHkmpShards(accountSnapshots, { now = Date.now() } = {})
   };
 }
 
-export function planHkmpPackBatches({ shards = [], existingPacked = [], freeSlots = 0, reserveSlots = 2, maxItemsPerMail = 20 } = {}) {
-  const maxMail = Math.max(1, Math.min(20, Math.floor(Number(maxItemsPerMail) || 20)));
+export function planHkmpPackBatches({ shards = [], existingPacked = [], freeSlots = 0, reserveSlots = 2, maxItemsPerMail = MAX_HKMP_ITEMS_PER_MAIL } = {}) {
+  const maxMail = Math.max(1, Math.min(MAX_HKMP_ITEMS_PER_MAIL, Math.floor(Number(maxItemsPerMail) || MAX_HKMP_ITEMS_PER_MAIL)));
   const reserve = Math.max(0, Math.floor(Number(reserveSlots) || 0));
   const packedList = (Array.isArray(existingPacked) ? existingPacked : []).filter((p) => p && p.uid && (Number(p.count) || 0) > 0);
   const preSendMailBatches = [];
@@ -4989,50 +5128,65 @@ export class Coordinator extends EventEmitter {
         const rt = this.workers.get(acc.id);
         const handle = this._getActiveHandle(rt);
         if (!rt || !handle) continue;
-        for (let round = 0; round < 3; round++) {
-          try {
-            const cr = await handle.evaluate(
-              `(async function(){
-                if (window.__VLM_EXTRAS__ && typeof window.__VLM_EXTRAS__.claimAllMail === 'function') {
-                  return await window.__VLM_EXTRAS__.claimAllMail({ maxPerCall: 20, keepInTown: true, skipChores: true });
-                }
-                return await (${buildMainClaimMailScript({ humanize: false, maxPerCall: 20 })});
-              })()`,
-              true,
-              35000
-            );
-            const got = Number(cr?.claimed) || 0;
-            claimed += got;
-            if (got < 20) break;
-          } catch {
-            break;
-          }
-        }
-        if (acc.role === 'MAIN') {
-          const ur = await this._unpackMainHkmpShardsOnPage(acc, rt, { keepInTown: false, skipChores: true });
-          unpackedPacks += Number(ur.unpackedPacks) || 0;
-          unpackedShards += Number(ur.unpackedShards) || 0;
-        } else {
-          const freshSnap = await handle.evaluate(
-            `(async function(){
-              if (!window.__VLM_EXTRAS__ || typeof window.__VLM_EXTRAS__.getHkmpShardSnapshot !== 'function') return { ok: false };
-              return await window.__VLM_EXTRAS__.getHkmpShardSnapshot();
-            })()`,
-            true,
-            15000
-          ).catch(() => null);
-          if (freshSnap && freshSnap.ok) {
-            const cls = classifyHkmpBagPacks(
-              { ...freshSnap, accountId: acc.id, role: acc.role },
-              { mode: 'BY_FACTION', mainAccountId: mainAcc?.id || '', mainCharName, factionTargetMap }
-            );
-            const selfUids = cls.toUnpackSelf.map((p) => p.uid);
-            if (selfUids.length > 0) {
-              const ur = await this._unpackMainHkmpShardsOnPage(acc, rt, { uids: selfUids, keepInTown: false, skipChores: true });
-              unpackedPacks += Number(ur.unpackedPacks) || 0;
-              unpackedShards += Number(ur.unpackedShards) || 0;
+        try {
+          for (let round = 0; round < 3; round++) {
+            try {
+              const cr = await handle.evaluate(
+                `(async function(){
+                  if (window.__VLM_EXTRAS__ && typeof window.__VLM_EXTRAS__.claimAllMail === 'function') {
+                    return await window.__VLM_EXTRAS__.claimAllMail({ maxPerCall: 20, keepInTown: true, skipChores: true });
+                  }
+                  return await (${buildMainClaimMailScript({ humanize: false, maxPerCall: 20 })});
+                })()`,
+                true,
+                35000
+              );
+              const got = Number(cr?.claimed) || 0;
+              claimed += got;
+              if (got < 20) break;
+            } catch {
+              break;
             }
           }
+          if (acc.role === 'MAIN') {
+            const ur = await this._unpackMainHkmpShardsOnPage(acc, rt, { keepInTown: false, skipChores: true });
+            unpackedPacks += Number(ur.unpackedPacks) || 0;
+            unpackedShards += Number(ur.unpackedShards) || 0;
+          } else {
+            const freshSnap = await handle.evaluate(
+              `(async function(){
+                if (!window.__VLM_EXTRAS__ || typeof window.__VLM_EXTRAS__.getHkmpShardSnapshot !== 'function') return { ok: false };
+                return await window.__VLM_EXTRAS__.getHkmpShardSnapshot();
+              })()`,
+              true,
+              15000
+            ).catch(() => null);
+            if (freshSnap && freshSnap.ok) {
+              const cls = classifyHkmpBagPacks(
+                { ...freshSnap, accountId: acc.id, role: acc.role },
+                { mode: 'BY_FACTION', mainAccountId: mainAcc?.id || '', mainCharName, factionTargetMap }
+              );
+              const selfUids = cls.toUnpackSelf.map((p) => p.uid);
+              if (selfUids.length > 0) {
+                const ur = await this._unpackMainHkmpShardsOnPage(acc, rt, { uids: selfUids, keepInTown: false, skipChores: true });
+                unpackedPacks += Number(ur.unpackedPacks) || 0;
+                unpackedShards += Number(ur.unpackedShards) || 0;
+              }
+            }
+          }
+        } finally {
+          try {
+            await handle.evaluate(
+              `(async function(){
+                if (window.__VLM_TOWN_RUNNER__ && typeof window.__VLM_TOWN_RUNNER__.releaseTownHold === 'function' && Number(window.__VLM_TOWN_HOLD_UNTIL__ || 0) > 0) {
+                  return await window.__VLM_TOWN_RUNNER__.releaseTownHold();
+                }
+                return { ok: true };
+              })()`,
+              true,
+              10000
+            );
+          } catch {}
         }
         await new Promise((r) => setTimeout(r, 2000));
       }
@@ -5047,11 +5201,19 @@ export class Coordinator extends EventEmitter {
     }
   }
 
-  async runHkmpShardTransfer(mode = 'TO_MAIN') {
+  async runHkmpShardTransfer(mode = 'TO_MAIN', filter = null) {
     if (this._hkmpShardBusy || this._interAccountTransferBusy) {
       return { ok: false, error: 'Đang xử lý luân chuyển tài nguyên liên tài khoản, vui lòng chờ lượt hiện tại hoàn tất...' };
     }
     const transferMode = String(mode || 'TO_MAIN').toUpperCase() === 'BY_FACTION' ? 'BY_FACTION' : 'TO_MAIN';
+    const normFilter = {
+      faction: String(filter?.faction || '').trim(),
+      grps: Array.isArray(filter?.grps)
+        ? filter.grps.map((n) => Math.floor(Number(n) || 0)).filter((n) => n > 0)
+        : [],
+      label: String(filter?.label || '').trim()
+    };
+    const hasFilter = Boolean(normFilter.faction || normFilter.grps.length > 0);
     const allAccounts = this.store.listAccounts();
     const mainAcc = allAccounts.find((a) => a.role === 'MAIN') || null;
     const mainRt = mainAcc ? this.workers.get(mainAcc.id) : null;
@@ -5063,12 +5225,24 @@ export class Coordinator extends EventEmitter {
     if (transferMode === 'TO_MAIN' && !mainCharName) {
       return { ok: false, error: 'Chưa xác định được tên nhân vật acc Main' };
     }
+    const scopeLabel = hasFilter
+      ? (normFilter.label || normFilter.faction || `Bộ #${normFilter.grps.join(',')}`)
+      : (transferMode === 'BY_FACTION' ? 'theo phái' : 'toàn bộ');
 
     this._hkmpShardBusy = true;
     this._interAccountTransferBusy = true;
     try {
+      if (hasFilter) {
+        this._log(null, `🎯 [Dồn HKMP] Bắt đầu quét & dồn ${scopeLabel} về ${mainCharName} (tối đa ${MAX_HKMP_ITEMS_PER_MAIL} món/thư)...`, 'info');
+      } else if (transferMode === 'BY_FACTION') {
+        this._log(null, `🔀 [Dồn HKMP] Bắt đầu quét & luân chuyển mảnh HKMP theo phái (tối đa ${MAX_HKMP_ITEMS_PER_MAIL} món/thư)...`, 'info');
+      } else {
+        this._log(null, `📦 [Dồn HKMP] Bắt đầu quét & dồn toàn bộ mảnh HKMP về ${mainCharName} (tối đa ${MAX_HKMP_ITEMS_PER_MAIL} món/thư)...`, 'info');
+      }
+
       const snaps = await this._collectHkmpShardSnapshots();
       const factionTargetMap = resolveHkmpFactionTargets(snaps);
+      const onlineCount = snaps.filter((s) => s && s.online).length;
       // Precompute combined totals & per-target owned counts for craft-priority sorting (near/craftable first!)
       const combinedMap = new Map();
       const targetHaveByChar = new Map();
@@ -5089,27 +5263,6 @@ export class Coordinator extends EventEmitter {
           if (haveMap) haveMap.set(nm, (haveMap.get(nm) || 0) + cnt);
         }
       }
-      let sentPacks = 0;
-      let sentShards = 0;
-      let sentMails = 0;
-      let unpackedPacks = 0;
-      let unpackedShards = 0;
-      const skipped = [];
-      const recipientIds = new Set();
-      const cappedTargets = new Set();
-      const cappedSenders = new Set();
-
-      const unpackToFreeBag = async (senderAccObj, senderRt, uids, keepInTown, targetName, reasonStr) => {
-        if (!Array.isArray(uids) || uids.length === 0) return;
-        const ur = await this._unpackMainHkmpShardsOnPage(senderAccObj, senderRt, { uids, keepInTown: Boolean(keepInTown), skipChores: true });
-        const up = Number(ur?.unpackedPacks) || 0;
-        const us = Number(ur?.unpackedShards) || 0;
-        unpackedPacks += up;
-        unpackedShards += us;
-        if (up > 0) {
-          this._log(senderAccObj.id, `🔓 [Mảnh HKMP] ${senderAccObj.username} → ${targetName}: đạt giới hạn server (${reasonStr}) → tự mở lại ${up} gói (+${us} mảnh) để giải phóng rương, hôm sau gửi tiếp!`, 'warn');
-        }
-      };
 
       const pickTargetForItem = (senderSnap, itemFaction) => {
         if (transferMode === 'BY_FACTION') {
@@ -5124,6 +5277,99 @@ export class Coordinator extends EventEmitter {
         if (senderSnap.role === 'MAIN') return null;
         if (!mainCharName) return null;
         return { accountId: mainAcc?.id || '', charName: mainCharName, label: mainCharName };
+      };
+
+      // Scan summary for matching outgoing items across online accounts
+      let matchLooseShards = 0;
+      const matchLooseKindsSet = new Set();
+      let matchReadyPacks = 0;
+      let matchReadyShards = 0;
+      let matchAccCount = 0;
+      for (const s of snaps) {
+        if (!s || !s.online) continue;
+        let hasMatch = false;
+        for (const it of (s.shards || [])) {
+          if (!matchesHkmpFilter(it, normFilter)) continue;
+          if (!pickTargetForItem(s, it?.faction)) continue;
+          const cnt = Math.max(0, Math.floor(Number(it?.count) || 0));
+          if (cnt > 0) {
+            matchLooseShards += cnt;
+            matchLooseKindsSet.add(String(it.name || ''));
+            hasMatch = true;
+          }
+        }
+        for (const p of (s.packed || [])) {
+          if (!matchesHkmpFilter(p, normFilter)) continue;
+          if (!pickTargetForItem(s, p?.faction)) continue;
+          const cnt = Math.max(0, Math.floor(Number(p?.count) || 0));
+          if (cnt > 0) {
+            matchReadyPacks++;
+            matchReadyShards += cnt;
+            hasMatch = true;
+          }
+        }
+        if (hasMatch) matchAccCount++;
+      }
+      this._log(
+        null,
+        `🔍 [Dồn HKMP] Quét ${onlineCount}/${snaps.length} acc online: tìm thấy ${matchLooseShards} mảnh rời (${matchLooseKindsSet.size} loại) + ${matchReadyPacks} gói sẵn (${matchReadyShards} mảnh) trên ${matchAccCount} acc phụ.`,
+        'info'
+      );
+
+      if (matchLooseShards === 0 && matchReadyPacks === 0) {
+        const report = aggregateHkmpShards(snaps);
+        this._hkmpShardReport = report;
+        this._log(null, `ℹ️ [Dồn HKMP] Không có mảnh HKMP (${scopeLabel}) nào cần gửi trên các acc online.`, 'info');
+        return {
+          ok: true,
+          mode: transferMode,
+          scopeLabel,
+          targetMain: mainCharName,
+          sentPacks: 0,
+          sentShards: 0,
+          sentMails: 0,
+          unpackedPacks: 0,
+          unpackedShards: 0,
+          skipped: [],
+          report
+        };
+      }
+
+      let sentPacks = 0;
+      let sentShards = 0;
+      let sentMails = 0;
+      let unpackedPacks = 0;
+      let unpackedShards = 0;
+      const skipped = [];
+      const recipientIds = new Set();
+      const cappedTargets = new Set();
+      const cappedSenders = new Set();
+
+      const releaseTownHoldSafe = async (handle) => {
+        try {
+          await handle.evaluate(
+            `(async function(){
+              if (window.__VLM_TOWN_RUNNER__ && typeof window.__VLM_TOWN_RUNNER__.releaseTownHold === 'function' && Number(window.__VLM_TOWN_HOLD_UNTIL__ || 0) > 0) {
+                return await window.__VLM_TOWN_RUNNER__.releaseTownHold();
+              }
+              return { ok: true };
+            })()`,
+            true,
+            10000
+          );
+        } catch {}
+      };
+
+      const unpackToFreeBag = async (senderAccObj, senderRt, uids, keepInTown, targetName, reasonStr) => {
+        if (!Array.isArray(uids) || uids.length === 0) return;
+        const ur = await this._unpackMainHkmpShardsOnPage(senderAccObj, senderRt, { uids, keepInTown: Boolean(keepInTown), skipChores: true });
+        const up = Number(ur?.unpackedPacks) || 0;
+        const us = Number(ur?.unpackedShards) || 0;
+        unpackedPacks += up;
+        unpackedShards += us;
+        if (up > 0) {
+          this._log(senderAccObj.id, `🔓 [Dồn HKMP] ${senderAccObj.username} → ${targetName}: đạt giới hạn server (${reasonStr}) → tự mở lại ${up} gói (+${us} mảnh) để giải phóng rương, hôm sau gửi tiếp!`, 'warn');
+        }
       };
 
       const sendPackMail = async (handle, toName, itemUids, keepInTown = false) => {
@@ -5148,21 +5394,31 @@ export class Coordinator extends EventEmitter {
         );
       };
 
-      const scoreOutgoingSnap = (s) => {
-        if (!s || !s.online) return -1;
+      const scoreItemListTop = (items, targetName) => {
         let best = 0;
-        for (const it of [...(s.shards || []), ...(s.packed || [])]) {
-          const t = pickTargetForItem(s, it?.faction);
-          if (!t) continue;
+        const thMap = targetHaveByChar.get(targetName) || new Map();
+        for (const it of (Array.isArray(items) ? items : [])) {
           const nm = String(it?.name || '').trim();
           const info = combinedMap.get(nm) || {};
-          const thMap = targetHaveByChar.get(t.charName) || new Map();
           const sc = scoreHkmpShardPriority({
             count: Number(it?.count) || 0,
             cost: Math.max(Number(it?.cost) || 0, Number(info.cost) || 0),
             targetHave: thMap.get(nm) || 0,
             combinedTotal: info.total || (Number(it?.count) || 0)
           });
+          if (sc > best) best = sc;
+        }
+        return best;
+      };
+
+      const scoreOutgoingSnap = (s) => {
+        if (!s || !s.online) return -1;
+        let best = 0;
+        for (const it of [...(s.shards || []), ...(s.packed || [])]) {
+          if (!matchesHkmpFilter(it, normFilter)) continue;
+          const t = pickTargetForItem(s, it?.faction);
+          if (!t) continue;
+          const sc = scoreItemListTop([it], t.charName);
           if (sc > best) best = sc;
         }
         return best;
@@ -5177,27 +5433,32 @@ export class Coordinator extends EventEmitter {
           mode: transferMode,
           mainAccountId: mainAcc?.id || '',
           mainCharName,
-          factionTargetMap
+          factionTargetMap,
+          filter: hasFilter ? normFilter : null
         });
         for (const bl of cls.blockedLocked) {
           skipped.push({ username: snap.username, reason: `locked_pack:${bl.reason}` });
-          this._log(snap.accountId, `⚠️ [Mảnh HKMP] ${snap.username}: gói khóa ${bl.item.name} không thể mở để gói lại (${bl.reason})`, 'warn');
+          this._log(snap.accountId, `⚠️ [Dồn HKMP] ${snap.username}: gói khóa ${bl.item.name} không thể mở để gói lại (${bl.reason})`, 'warn');
         }
 
-        const packedByTarget = new Map();
+        const allTargetsMap = new Map();
+        const ensureTargetBucket = (target) => {
+          if (!allTargetsMap.has(target.charName)) {
+            allTargetsMap.set(target.charName, { target, readyPacked: [], rawShards: [] });
+          }
+          return allTargetsMap.get(target.charName);
+        };
         for (const { target, item } of cls.toSendDirect) {
-          if (!packedByTarget.has(target.charName)) packedByTarget.set(target.charName, { target, items: [] });
-          packedByTarget.get(target.charName).items.push(item);
+          ensureTargetBucket(target).readyPacked.push(item);
         }
-        const shardsByTarget = new Map();
         for (const s of (snap.shards || [])) {
+          if (!matchesHkmpFilter(s, normFilter)) continue;
           const t = pickTargetForItem(snap, s.faction);
           if (!t) continue;
-          if (!shardsByTarget.has(t.charName)) shardsByTarget.set(t.charName, { target: t, items: [] });
-          shardsByTarget.get(t.charName).items.push(s);
+          ensureTargetBucket(t).rawShards.push(s);
         }
 
-        if (cls.toUnpackSelf.length === 0 && cls.toUnlockRepack.length === 0 && packedByTarget.size === 0 && shardsByTarget.size === 0) continue;
+        if (cls.toUnpackSelf.length === 0 && cls.toUnlockRepack.length === 0 && allTargetsMap.size === 0) continue;
 
         const rt = this.workers.get(snap.accountId);
         const handle = this._getActiveHandle(rt);
@@ -5208,17 +5469,25 @@ export class Coordinator extends EventEmitter {
         }
 
         const senderAcc = allAccounts.find((a) => a.id === snap.accountId) || { id: snap.accountId, username: snap.username, charName: snap.charName };
+        let accSentMails = 0;
         let accSentPacks = 0;
         let accSentShards = 0;
         let freedByUnpack = 0;
         const sentTargets = new Set();
+        const sentItemCounts = new Map();
+        const recordSentItem = (nm, cnt) => {
+          const clean = String(nm || '').trim();
+          if (!clean || cnt <= 0) return;
+          sentItemCounts.set(clean, (sentItemCounts.get(clean) || 0) + cnt);
+        };
+
         rt.transferInProgress = true;
         try {
           const preUnpackUids = [
             ...cls.toUnpackSelf.map((p) => p.uid),
             ...cls.toUnlockRepack.map((x) => x.item.uid)
           ];
-          const willSendAfterPre = packedByTarget.size > 0 || shardsByTarget.size > 0 || cls.toUnlockRepack.length > 0;
+          const willSendAfterPre = allTargetsMap.size > 0 || cls.toUnlockRepack.length > 0;
           if (preUnpackUids.length > 0) {
             const ur = await this._unpackMainHkmpShardsOnPage(senderAcc, rt, {
               uids: preUnpackUids,
@@ -5235,162 +5504,140 @@ export class Coordinator extends EventEmitter {
             }
             for (const entry of cls.toUnlockRepack) {
               if (!openedUidSet.has(String(entry.item.uid))) continue;
-              const t = entry.target;
-              if (!shardsByTarget.has(t.charName)) shardsByTarget.set(t.charName, { target: t, items: [] });
-              shardsByTarget.get(t.charName).items.push({
+              ensureTargetBucket(entry.target).rawShards.push({
                 name: entry.item.name,
                 count: Number(entry.item.count) || 0,
-                faction: entry.item.faction || ''
+                cost: Number(entry.item.cost) || 0,
+                faction: entry.item.faction || '',
+                grp: Number(entry.item.grp) || 0
               });
             }
             if (cls.toUnlockRepack.length > 0 && freedByUnpack > 0) {
-              this._log(snap.accountId, `🔓 [Mảnh HKMP] ${snap.username}: đã mở ${cls.toUnlockRepack.length} gói khóa để gói lại gửi đi (hết khóa)`, 'info');
+              this._log(snap.accountId, `🔓 [Dồn HKMP] ${snap.username}: đã mở ${cls.toUnlockRepack.length} gói khóa để gói lại gửi đi (hết khóa)`, 'info');
             }
           }
 
-          const totalPreBatches = Array.from(packedByTarget.values()).reduce((sum, g) => sum + Math.ceil(g.items.length / 20), 0);
-          const allTargetShards = Array.from(shardsByTarget.values()).flatMap((g) => g.items);
-          const freeAfterPre = Math.max(0, Number(snap.freeSlots) || 0) + freedByUnpack + Array.from(packedByTarget.values()).reduce((sum, g) => sum + g.items.length, 0);
-          let batchSize = Math.min(20, Math.max(0, freeAfterPre - 2));
-          if (batchSize === 0 && freeAfterPre >= 1) batchSize = 1;
+          let curFreeSlots = Math.max(0, Number(snap.freeSlots) || 0) + freedByUnpack;
+          const orderedTargets = Array.from(allTargetsMap.values())
+            .map((bucket) => {
+              const thMap = targetHaveByChar.get(bucket.target.charName) || new Map();
+              return {
+                target: bucket.target,
+                readyPacked: sortHkmpItemsByPriority(bucket.readyPacked, { combinedMap, targetHaveMap: thMap }),
+                rawShards: sortHkmpItemsByPriority(mergeHkmpShardsByName(bucket.rawShards), { combinedMap, targetHaveMap: thMap })
+              };
+            })
+            .sort((a, b) =>
+              scoreItemListTop([...b.readyPacked, ...b.rawShards], b.target.charName) -
+              scoreItemListTop([...a.readyPacked, ...a.rawShards], a.target.charName)
+            );
 
-          let preSentIdx = 0;
-          const packedTargetGroups = Array.from(packedByTarget.values()).map((g) => {
-            const thMap = targetHaveByChar.get(g.target.charName) || new Map();
-            return { ...g, items: sortHkmpItemsByPriority(g.items, { combinedMap, targetHaveMap: thMap }) };
-          });
-          const topGroupScore = (g) => {
-            const first = g.items[0];
-            if (!first) return 0;
-            const nm = String(first.name || '').trim();
-            const info = combinedMap.get(nm) || {};
-            const thMap = targetHaveByChar.get(g.target.charName) || new Map();
-            return scoreHkmpShardPriority({ count: Number(first.count) || 0, cost: Math.max(Number(first.cost) || 0, Number(info.cost) || 0), targetHave: thMap.get(nm) || 0, combinedTotal: info.total || 0 });
-          };
-          packedTargetGroups.sort((a, b) => topGroupScore(b) - topGroupScore(a));
-          const willPackAfter = allTargetShards.length > 0 && !snap.packRefused && batchSize > 0;
-          for (let pgi = 0; pgi < packedTargetGroups.length; pgi++) {
-            const g = packedTargetGroups[pgi];
+          for (let ti = 0; ti < orderedTargets.length; ti++) {
+            const g = orderedTargets[ti];
             const tKey = normHkmpFactionKey(g.target.charName);
-            const isLastTarget = !willPackAfter && pgi === packedTargetGroups.length - 1;
+            const isLastTarget = ti === orderedTargets.length - 1;
             if (cappedTargets.has(tKey) || cappedSenders.has(snap.accountId)) {
-              const allUids = g.items.map((x) => x.uid);
-              await unpackToFreeBag(senderAcc, rt, allUids, !isLastTarget, g.target.charName, 'server_limit');
-              shardsByTarget.delete(g.target.charName);
+              const allUids = g.readyPacked.map((x) => x.uid);
+              if (allUids.length > 0) {
+                await unpackToFreeBag(senderAcc, rt, allUids, !isLastTarget, g.target.charName, 'server_limit');
+                curFreeSlots += allUids.length;
+              }
               continue;
             }
-            for (let i = 0; i < g.items.length; i += 20) {
-              const batch = g.items.slice(i, i + 20);
-              const uids = batch.map((x) => x.uid);
-              preSentIdx++;
-              const isLastAction = !willPackAfter && preSentIdx >= totalPreBatches;
-              const mailRes = await sendPackMail(handle, g.target.charName, uids, !isLastAction);
-              if (mailRes && mailRes.ok) {
-                sentMails++;
-                accSentPacks += uids.length;
-                accSentShards += batch.reduce((sum, x) => sum + (Number(x.count) || 0), 0);
-                sentTargets.add(g.target.charName);
-                if (g.target.accountId) recipientIds.add(g.target.accountId);
-              } else {
-                const errStr = String(mailRes?.error || mailRes?.reason || 'send_failed');
-                skipped.push({ username: snap.username, reason: errStr });
-                this._log(snap.accountId, `⚠️ [Mảnh HKMP] ${snap.username} → ${g.target.charName}: gửi gói sẵn thất bại (${errStr})`, 'warn');
-                if (isServerMailLimitError(errStr)) {
-                  cappedTargets.add(tKey);
-                  if (isSenderMailLimitError(errStr)) cappedSenders.add(snap.accountId);
-                  shardsByTarget.delete(g.target.charName);
-                  const unsentUids = g.items.slice(i).map((x) => x.uid);
-                  await unpackToFreeBag(senderAcc, rt, unsentUids, !isLastTarget, g.target.charName, errStr);
-                }
-                break;
-              }
-              await new Promise((r) => setTimeout(r, 1800));
-            }
-          }
 
-          const remTargetShards = Array.from(shardsByTarget.values()).flatMap((g) => g.items);
-          if (remTargetShards.length > 0 && snap.packRefused) {
-            skipped.push({ username: snap.username, reason: snap.packRefused });
-            this._log(snap.accountId, `⚠️ [Mảnh HKMP] ${snap.username} bị server từ chối đóng gói: ${snap.packRefused}`, 'warn');
-          } else if (remTargetShards.length > 0 && batchSize === 0) {
-            skipped.push({ username: snap.username, reason: 'bag_full' });
-            this._log(snap.accountId, `⚠️ [Mảnh HKMP] ${snap.username} hành trang đầy, không thể đóng gói`, 'warn');
-          } else if (remTargetShards.length > 0 && !snap.packRefused && batchSize > 0 && !cappedSenders.has(snap.accountId)) {
-            const targetGroups = Array.from(shardsByTarget.values())
-              .filter((g) => !cappedTargets.has(normHkmpFactionKey(g.target.charName)))
-              .map((g) => {
-                const thMap = targetHaveByChar.get(g.target.charName) || new Map();
-                return { ...g, items: sortHkmpItemsByPriority(g.items, { combinedMap, targetHaveMap: thMap }) };
-              })
-              .sort((a, b) => topGroupScore(b) - topGroupScore(a));
-            for (let gi = 0; gi < targetGroups.length; gi++) {
-              const g = targetGroups[gi];
-              const tKey = normHkmpFactionKey(g.target.charName);
-              if (cappedTargets.has(tKey) || cappedSenders.has(snap.accountId)) continue;
-              const plan = planHkmpPackBatches({
-                shards: g.items,
-                existingPacked: [],
-                freeSlots: freeAfterPre,
-                reserveSlots: 2,
-                maxItemsPerMail: batchSize
-              });
-              for (let bi = 0; bi < plan.packBatches.length; bi++) {
-                const batch = plan.packBatches[bi];
-                const isFinal = gi === targetGroups.length - 1 && bi === plan.packBatches.length - 1;
+            const { waves, blockedReason } = planHkmpConsolidatedWaves({
+              readyPacked: g.readyPacked,
+              shards: g.rawShards,
+              freeSlots: curFreeSlots,
+              reserveSlots: 2,
+              maxItemsPerMail: MAX_HKMP_ITEMS_PER_MAIL,
+              packRefused: Boolean(snap.packRefused)
+            });
+
+            const packedUsedInWaves = waves.reduce((sum, w) => sum + w.existing.length, 0);
+            const leftoverReady = g.readyPacked.slice(packedUsedInWaves);
+
+            if (blockedReason === 'pack_refused') {
+              skipped.push({ username: snap.username, reason: snap.packRefused });
+              this._log(snap.accountId, `⚠️ [Dồn HKMP] ${snap.username} bị server từ chối đóng gói: ${snap.packRefused}`, 'warn');
+            } else if (blockedReason === 'bag_full') {
+              skipped.push({ username: snap.username, reason: 'bag_full' });
+              this._log(snap.accountId, `⚠️ [Dồn HKMP] ${snap.username} hành trang đầy, không thể đóng gói thêm`, 'warn');
+            }
+
+            let targetAborted = false;
+            for (let wi = 0; wi < waves.length; wi++) {
+              const wave = waves[wi];
+              const isFinalAction = isLastTarget && wi === waves.length - 1;
+              let newPacked = [];
+              let newUids = [];
+              if (wave.pack.length > 0) {
                 const packRes = await handle.evaluate(
                   `(async function(){
                     if (!window.__VLM_EXTRAS__ || typeof window.__VLM_EXTRAS__.packHkmpShards !== 'function') return { ok: false, error: 'no_bridge', packed: [], uids: [] };
-                    return await window.__VLM_EXTRAS__.packHkmpShards(${JSON.stringify(batch)}, { keepInTown: true, skipChores: true });
+                    return await window.__VLM_EXTRAS__.packHkmpShards(${JSON.stringify(wave.pack)}, { keepInTown: true, skipChores: true });
                   })()`,
                   true,
                   30000
                 );
-                const uids = Array.isArray(packRes?.uids) ? packRes.uids : [];
-                if (uids.length > 0) {
-                  const mailRes = await sendPackMail(handle, g.target.charName, uids, !isFinal);
-                  if (mailRes && mailRes.ok) {
-                    sentMails++;
-                    accSentPacks += uids.length;
-                    accSentShards += (Array.isArray(packRes.packed) ? packRes.packed : []).reduce((sum, x) => sum + (Number(x.count) || 0), 0);
-                    sentTargets.add(g.target.charName);
-                    if (g.target.accountId) recipientIds.add(g.target.accountId);
-                  } else {
-                    const errStr = String(mailRes?.error || mailRes?.reason || 'send_failed');
-                    this._log(snap.accountId, `⚠️ [Mảnh HKMP] ${snap.username} → ${g.target.charName}: gửi thư thất bại (${errStr})`, 'warn');
-                    skipped.push({ username: snap.username, reason: errStr });
-                    if (isServerMailLimitError(errStr)) {
-                      cappedTargets.add(tKey);
-                      if (isSenderMailLimitError(errStr)) cappedSenders.add(snap.accountId);
-                      await unpackToFreeBag(senderAcc, rt, uids, !isFinal, g.target.charName, errStr);
-                    }
-                    break;
-                  }
-                }
+                newPacked = Array.isArray(packRes?.packed) ? packRes.packed : [];
+                newUids = Array.isArray(packRes?.uids) ? packRes.uids : [];
                 if (packRes?.error) {
-                  this._log(snap.accountId, `⚠️ [Mảnh HKMP] ${snap.username}: dừng đóng gói (${packRes.error})`, 'warn');
+                  this._log(snap.accountId, `⚠️ [Dồn HKMP] ${snap.username}: dừng đóng gói (${packRes.error})`, 'warn');
                   skipped.push({ username: snap.username, reason: packRes.error });
+                  targetAborted = true;
+                }
+              }
+              const existingUids = wave.existing.map((x) => x.uid);
+              const sendUids = [...existingUids, ...newUids].slice(0, MAX_HKMP_ITEMS_PER_MAIL);
+              if (sendUids.length > 0) {
+                const mailRes = await sendPackMail(handle, g.target.charName, sendUids, !(isFinalAction && !targetAborted));
+                if (mailRes && mailRes.ok) {
+                  sentMails++;
+                  accSentMails++;
+                  accSentPacks += sendUids.length;
+                  let waveShards = 0;
+                  for (const x of wave.existing) {
+                    const cnt = Number(x.count) || 0;
+                    waveShards += cnt;
+                    recordSentItem(x.name, cnt);
+                  }
+                  for (const x of newPacked) {
+                    const cnt = Number(x.count) || 0;
+                    waveShards += cnt;
+                    recordSentItem(x.name, cnt);
+                  }
+                  accSentShards += waveShards;
+                  curFreeSlots += existingUids.length;
+                  sentTargets.add(g.target.charName);
+                  if (g.target.accountId) recipientIds.add(g.target.accountId);
+                } else {
+                  const errStr = String(mailRes?.error || mailRes?.reason || 'send_failed');
+                  this._log(snap.accountId, `⚠️ [Dồn HKMP] ${snap.username} → ${g.target.charName}: gửi thư thất bại (${errStr})`, 'warn');
+                  skipped.push({ username: snap.username, reason: errStr });
+                  if (isServerMailLimitError(errStr)) {
+                    cappedTargets.add(tKey);
+                    if (isSenderMailLimitError(errStr)) cappedSenders.add(snap.accountId);
+                    const unsentUids = [
+                      ...sendUids,
+                      ...waves.slice(wi + 1).flatMap((w) => w.existing.map((x) => x.uid)),
+                      ...leftoverReady.map((x) => x.uid)
+                    ];
+                    await unpackToFreeBag(senderAcc, rt, unsentUids, !isLastTarget, g.target.charName, errStr);
+                    curFreeSlots += unsentUids.length;
+                  }
                   break;
                 }
-                await new Promise((r) => setTimeout(r, 1800));
               }
+              if (targetAborted) break;
+              if (!isFinalAction) await new Promise((r) => setTimeout(r, 1800));
             }
           }
         } catch (err) {
           skipped.push({ username: snap.username, reason: String(err?.message || err) });
-          this._log(snap.accountId, `⚠️ [Mảnh HKMP] ${snap.username} lỗi: ${err.message}`, 'warn');
+          this._log(snap.accountId, `⚠️ [Dồn HKMP] ${snap.username} lỗi: ${err.message}`, 'warn');
         } finally {
-          try {
-            await handle.evaluate(
-              `(async function(){
-                if (window.__VLM_TOWN_RUNNER__ && typeof window.__VLM_TOWN_RUNNER__.releaseTownHold === 'function' && Number(window.__VLM_TOWN_HOLD_UNTIL__ || 0) > 0) {
-                  return await window.__VLM_TOWN_RUNNER__.releaseTownHold();
-                }
-                return { ok: true };
-              })()`,
-              true,
-              10000
-            );
-          } catch {}
+          await releaseTownHoldSafe(handle);
           rt.transferInProgress = false;
         }
 
@@ -5398,7 +5645,16 @@ export class Coordinator extends EventEmitter {
           sentPacks += accSentPacks;
           sentShards += accSentShards;
           const destStr = Array.from(sentTargets).join(', ') || mainCharName;
-          this._log(snap.accountId, `👑 [Mảnh HKMP] ${snap.username} → ${destStr}: đã gửi ${accSentPacks} gói (${accSentShards} mảnh)`, 'success');
+          const detailParts = Array.from(sentItemCounts.entries())
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 6)
+            .map(([nm, cnt]) => `${nm}×${cnt}`);
+          const moreSuffix = sentItemCounts.size > 6 ? `, +${sentItemCounts.size - 6} loại khác` : '';
+          this._log(
+            snap.accountId,
+            `👑 [Dồn HKMP] ${snap.username} → ${destStr}: gửi ${accSentMails} thư · ${accSentPacks} gói (${accSentShards} mảnh${detailParts.length ? `: ${detailParts.join(', ')}${moreSuffix}` : ''})`,
+            'success'
+          );
         }
         await new Promise((r) => setTimeout(r, 2500));
       }
@@ -5410,52 +5666,75 @@ export class Coordinator extends EventEmitter {
           const recRt = this.workers.get(recId);
           const recHandle = this._getActiveHandle(recRt);
           if (!recAcc || !recRt || !recHandle) continue;
-          for (let round = 0; round < 3; round++) {
-            try {
-              const cr = await recHandle.evaluate(
-                `(async function(){
-                  if (window.__VLM_EXTRAS__ && typeof window.__VLM_EXTRAS__.claimAllMail === 'function') {
-                    return await window.__VLM_EXTRAS__.claimAllMail({ maxPerCall: 20, keepInTown: true, skipChores: true });
-                  }
-                  return await (${buildMainClaimMailScript({ humanize: false, maxPerCall: 20 })});
-                })()`,
-                true,
-                35000
+          let recClaimed = 0;
+          let recUnpackedPacks = 0;
+          let recUnpackedShards = 0;
+          try {
+            for (let round = 0; round < 3; round++) {
+              try {
+                const cr = await recHandle.evaluate(
+                  `(async function(){
+                    if (window.__VLM_EXTRAS__ && typeof window.__VLM_EXTRAS__.claimAllMail === 'function') {
+                      return await window.__VLM_EXTRAS__.claimAllMail({ maxPerCall: 20, keepInTown: true, skipChores: true });
+                    }
+                    return await (${buildMainClaimMailScript({ humanize: false, maxPerCall: 20 })});
+                  })()`,
+                  true,
+                  35000
+                );
+                const got = Number(cr?.claimed) || 0;
+                recClaimed += got;
+                if (got < 20) break;
+              } catch {
+                break;
+              }
+            }
+            const recSnap = await recHandle.evaluate(
+              `(async function(){
+                if (!window.__VLM_EXTRAS__ || typeof window.__VLM_EXTRAS__.getHkmpShardSnapshot !== 'function') return { ok: false };
+                return await window.__VLM_EXTRAS__.getHkmpShardSnapshot();
+              })()`,
+              true,
+              15000
+            ).catch(() => null);
+            if (recSnap && recSnap.ok) {
+              const rCls = classifyHkmpBagPacks(
+                { ...recSnap, accountId: recAcc.id, role: recAcc.role },
+                { mode: transferMode, mainAccountId: mainAcc?.id || '', mainCharName, factionTargetMap, filter: null }
               );
-              const got = Number(cr?.claimed) || 0;
-              if (got < 20) break;
-            } catch {
-              break;
+              const selfUids = rCls.toUnpackSelf.map((p) => p.uid);
+              if (selfUids.length > 0) {
+                const ur = await this._unpackMainHkmpShardsOnPage(recAcc, recRt, { uids: selfUids, keepInTown: false, skipChores: true });
+                recUnpackedPacks = Number(ur.unpackedPacks) || 0;
+                recUnpackedShards = Number(ur.unpackedShards) || 0;
+                unpackedPacks += recUnpackedPacks;
+                unpackedShards += recUnpackedShards;
+              }
             }
+          } finally {
+            await releaseTownHoldSafe(recHandle);
           }
-          const recSnap = await recHandle.evaluate(
-            `(async function(){
-              if (!window.__VLM_EXTRAS__ || typeof window.__VLM_EXTRAS__.getHkmpShardSnapshot !== 'function') return { ok: false };
-              return await window.__VLM_EXTRAS__.getHkmpShardSnapshot();
-            })()`,
-            true,
-            15000
-          ).catch(() => null);
-          if (recSnap && recSnap.ok) {
-            const rCls = classifyHkmpBagPacks(
-              { ...recSnap, accountId: recAcc.id, role: recAcc.role },
-              { mode: transferMode, mainAccountId: mainAcc?.id || '', mainCharName, factionTargetMap }
-            );
-            const selfUids = rCls.toUnpackSelf.map((p) => p.uid);
-            if (selfUids.length > 0) {
-              const ur = await this._unpackMainHkmpShardsOnPage(recAcc, recRt, { uids: selfUids, keepInTown: false, skipChores: true });
-              unpackedPacks += Number(ur.unpackedPacks) || 0;
-              unpackedShards += Number(ur.unpackedShards) || 0;
-            }
-          }
+          const recName = recRt.charName || recAcc.charName || recAcc.username;
+          this._log(
+            recAcc.id,
+            `📬 [Dồn HKMP] ${recName}: đã nhận ${recClaimed} thư & mở ${recUnpackedPacks} gói (+${recUnpackedShards} mảnh vào kho)`,
+            recClaimed > 0 || recUnpackedPacks > 0 ? 'success' : 'info'
+          );
           await new Promise((r) => setTimeout(r, 2000));
         }
       }
+
+      this._log(
+        null,
+        `✅ [Dồn HKMP] Hoàn tất ${scopeLabel}: ${sentMails} thư · ${sentPacks} gói (${sentShards} mảnh gửi) · mở ${unpackedPacks} gói (+${unpackedShards} mảnh).`,
+        sentPacks > 0 || unpackedPacks > 0 ? 'success' : 'info'
+      );
 
       const report = await this.scanHkmpShards();
       return {
         ok: true,
         mode: transferMode,
+        scopeLabel,
         targetMain: mainCharName,
         sentPacks,
         sentShards,

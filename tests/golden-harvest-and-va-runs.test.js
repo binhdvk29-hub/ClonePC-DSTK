@@ -64,3 +64,56 @@ test('game-patcher.js exposes __VLM_GOLDEN_HARVEST__ and vaRuns and patches live
     new vm.Script(code, { filename: 'game_live_patched.js' });
   }
 });
+
+test('autopilot-template.js 4500ms telemetry emits cleanly even when __VLM_VA_RUNS__ is pre-populated', () => {
+  const tpl = fs.readFileSync(path.join(ROOT, 'src/inject/autopilot-template.js'), 'utf8');
+  const emitted = [];
+  const intervals = [];
+  const vnToday = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+  const mkNode = () => ({
+    textContent: '', value: '', hidden: false, style: {},
+    classList: { contains: () => false, add() {}, remove() {}, toggle() {} },
+    getAttribute: () => null, setAttribute() {}, querySelector: () => null, querySelectorAll: () => [],
+    addEventListener() {}, remove() {}, appendChild() {}, getBoundingClientRect: () => ({ width: 100, height: 30 })
+  });
+  const doc = {
+    readyState: 'complete', body: mkNode(), head: mkNode(),
+    getElementById: () => null, querySelector: () => null, querySelectorAll: () => [],
+    createElement: () => mkNode(), addEventListener() {}
+  };
+  const win = {
+    document: doc,
+    location: { href: 'https://volamidle.vn/', reload() {} },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    navigator: { userAgent: 'test' },
+    requestAnimationFrame: () => 0, cancelAnimationFrame: () => {},
+    addEventListener() {}, removeEventListener() {},
+    __pcEmitHost: (type, data) => emitted.push({ type, data }),
+    __VLM_GAME_STATE__: { getLive: () => ({ name: 'Lolololo', lvl: 151, gold: 100000, knb: 500 }) },
+    __VLM_VA_RUNS__: { free: 2, freeLimit: 2, paid: 2, paidLimit: 2, paidKim: 100, vnDate: vnToday }
+  };
+  const sb = {
+    window: win, document: doc, localStorage: win.localStorage, sessionStorage: win.sessionStorage,
+    navigator: win.navigator, location: win.location,
+    Date, Math, Number, String, Boolean, Array, Object, Map, Set, JSON, RegExp, Error, Promise,
+    parseInt, parseFloat, isNaN, isFinite, encodeURIComponent,
+    setTimeout: () => 0, clearTimeout: () => {},
+    setInterval: (fn, ms) => { intervals.push({ fn, ms }); return intervals.length; },
+    clearInterval: () => {}, console
+  };
+  const code = tpl
+    .replace(/__TAB__/g, '0')
+    .replace(/__CFG__/g, '{}')
+    .replace(/__TOUCH__/g, '0')
+    .replace(/__IMMEDIATE__/g, 'false')
+    .replace(/__VER__/g, '1.0.91');
+  vm.runInContext(code, vm.createContext(sb));
+  const telTimer = intervals.find((x) => x.ms === 4500);
+  assert.ok(telTimer);
+  telTimer.fn();
+  const tel = emitted.find((e) => e.type === 'telemetry')?.data;
+  assert.ok(tel, 'telemetry must be emitted when __VLM_VA_RUNS__ is set');
+  assert.equal(tel.charName, 'Lolololo');
+  assert.deepEqual(tel.vaRuns, win.__VLM_VA_RUNS__);
+});

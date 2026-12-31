@@ -146,7 +146,7 @@ test('autopilot-template retries tower-ease errors after 60s with clear logs', (
 
 test('autopilot-template clears stale reward pending keys & reloads during VA after 3/3 retry exhaustion', () => {
   const tpl = fs.readFileSync(path.join(process.cwd(), 'src/inject/autopilot-template.js'), 'utf8');
-  assert.ok(tpl.includes('if (protectedBattle && (state.rewardRetryClicks < 3 || elapsed < 20000))'));
+  assert.ok(tpl.includes('if (protectedBattle && state.rewardRetryClicks >= 3 && elapsed >= 25000'));
   assert.ok(tpl.includes('Khóa giao dịch kẹt sau 3/3 lần thử trong VA — tự dọn & tải lại tab...'));
   assert.ok(tpl.includes('clearStaleRewardPendingKeys();'));
 });

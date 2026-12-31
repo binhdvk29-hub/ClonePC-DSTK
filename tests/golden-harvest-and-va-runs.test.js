@@ -117,3 +117,29 @@ test('autopilot-template.js 4500ms telemetry emits cleanly even when __VLM_VA_RU
   assert.equal(tel.charName, 'Lolololo');
   assert.deepEqual(tel.vaRuns, win.__VLM_VA_RUNS__);
 });
+
+test('game-patcher filters room.solo === true from VA detection and waits 500ms after tower-ease buy', () => {
+  const gp = fs.readFileSync(path.join(process.cwd(), 'src/inject/game-patcher.js'), 'utf8');
+  assert.ok(gp.includes('const room = (_rawRoom && _rawRoom.solo !== true) ? _rawRoom : null;'), 'must filter solo room');
+  assert.ok(gp.includes('rm.phase === "active" && rm.solo !== true'), 'tryWeeklyBoss must ignore solo room');
+  assert.ok(gp.includes('r.phase === "active" && r.solo !== true'), 'isVaClient must ignore solo room');
+  assert.ok(gp.includes('await new Promise(function (r) { setTimeout(r, 500); });'), 'tower-ease buy must wait 500ms');
+  assert.ok(gp.includes('await towerEase.load(true)'), 'tower-ease use must reload status');
+  const liveSnap = 'C:\\Users\\dell\\.gemini\\antigravity\\brain\\e3640da3-93af-47c3-8d9c-e644f42c6094\\scratch\\game_live_20261231.js';
+  if (fs.existsSync(liveSnap)) {
+    return import('../src/inject/game-patcher.js').then(({ patchGameScriptSource }) => {
+      const liveSrc = fs.readFileSync(liveSnap, 'utf8');
+      const patched = patchGameScriptSource(liveSrc);
+      new vm.Script(patched, { filename: 'patched-clone-pc-20261231.js' });
+      assert.ok(patched.length > liveSrc.length);
+    });
+  }
+});
+
+test('autopilot-template retries tower-ease errors after 60s with clear logs', () => {
+  const tpl = fs.readFileSync(path.join(process.cwd(), 'src/inject/autopilot-template.js'), 'utf8');
+  assert.ok(tpl.includes('Mua LB Hồi Tháp chưa thành công'));
+  assert.ok(tpl.includes('Dùng LB Hồi Tháp chưa thành công'));
+  assert.ok(tpl.includes('Chưa thấy LB Hồi Tháp trong túi sau khi mua'));
+  assert.ok(!tpl.includes("br.reason === 'busy' ? 10000 : 10 * 60000"));
+});

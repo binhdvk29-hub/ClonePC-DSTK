@@ -57,7 +57,7 @@ test('__VLM_TOWER_EASE__ buys only when tokens=0, !boughtToday, knb>=50; blocks 
       state.ease = { from: 5001, to: 5500 };
       return { ok: true, from: 5001, to: 5500, floors: 500 };
     },
-    Date, Math, Number, String, Boolean, JSON
+    Date, Math, Number, String, Boolean, JSON, setTimeout
   };
   vm.createContext(ctx);
   vm.runInContext(code, ctx);

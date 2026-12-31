@@ -150,3 +150,9 @@ test('autopilot-template clears stale reward pending keys & reloads during VA af
   assert.ok(tpl.includes('Khóa giao dịch kẹt sau 3/3 lần thử trong VA — tự dọn & tải lại tab...'));
   assert.ok(tpl.includes('clearStaleRewardPendingKeys();'));
 });
+
+test('game-patcher _enterRoom waits for tx idle and returns REWARD_BUSY if blocked', () => {
+  const gp = fs.readFileSync(path.join(process.cwd(), 'src/inject/game-patcher.js'), 'utf8');
+  assert.ok(gp.includes('const isTxBlocked = () => Boolean('));
+  assert.ok(gp.includes('return { ok: false, code: "REWARD_BUSY", error: "reward_busy" };'));
+});

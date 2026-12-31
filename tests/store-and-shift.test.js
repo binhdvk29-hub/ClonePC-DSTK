@@ -1198,7 +1198,7 @@ test('RareLoot filters generic gold, keeps DP with source, HKMP & skill rings, a
     const tplJs = fs.readFileSync(path.join(process.cwd(), 'src', 'inject', 'autopilot-template.js'), 'utf8');
     const mailJs = fs.readFileSync(path.join(process.cwd(), 'src', 'inject', 'transfer-mail-market.js'), 'utf8');
     assert.ok(uiJs.includes('scheduleSseRender') && uiJs.includes('pointerDownActive') && uiJs.includes('classList.toggle'));
-    assert.ok(tplJs.includes('__VLM_PC_BRIDGE__') && tplJs.includes('evChristmasTreeHonor') && tplJs.includes('tree-honor'));
+    assert.ok(tplJs.includes('__VLM_PC_BRIDGE__') && tplJs.includes('evDongSonEnabled') && tplJs.includes('openDongSonBox'));
     assert.ok(mailJs.includes('/api/mail/send') && mailJs.includes('/api/mail/'));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -1262,16 +1262,15 @@ test('Smart Farm Map (__SMART__): ConfigStore normalization, UI option, and comp
   }
 });
 
-test('Christmas Gold/Silver Bell exchange & Tree contribution use valid game API payloads and gate', () => {
+test('Dong Son Kim Tien & 7-set HKC + Sat Thu 20/40 use valid game API payloads', () => {
   const patcherJs = fs.readFileSync(path.join(process.cwd(), 'src', 'inject', 'game-patcher.js'), 'utf8');
-  assert.ok(patcherJs.includes('localRewardAction("/api/reward-wallet/event", { slot: m0, item: idx })'));
-  assert.ok(!patcherJs.includes('localRewardAction("/api/reward-wallet/event", { index: idx })'));
-  assert.ok(patcherJs.includes('bridge.runAction({ action: "contribute", amount: amt }'));
+  assert.ok(patcherJs.includes('localRewardAction("/api/reward-wallet/event", { slot: m0, turn: t })'));
+  assert.ok(patcherJs.includes('hiep_cot: "hiepcot"') && patcherJs.includes('nhu_tinh: "nhutinh"'));
 
   const tplJs = fs.readFileSync(path.join(process.cwd(), 'src', 'inject', 'autopilot-template.js'), 'utf8');
-  assert.ok(tplJs.includes('ap.evChristmasTreeHonor'));
-  assert.ok(tplJs.includes('ap.evChristmasContribute'));
-  assert.ok(tplJs.includes('Array.isArray(ap.evChristmasShopItems) && ap.evChristmasShopItems.length > 0'));
+  assert.ok(tplJs.includes('ap.evDongSonEnabled'));
+  assert.ok(tplJs.includes('ap.evDongSonMaxBoxes'));
+  assert.ok(tplJs.includes('satUnderLimit'));
 });
 
 test('Tower real floor (towerBest/towerCurFloor) & daily floor counter reset at midnight while preserving towerAbsFloor', async () => {

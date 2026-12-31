@@ -86,6 +86,8 @@ export function computeGoldRebalanceNeed({
 
 const GOLD_SET_SHARE_PRIORITY = [
   { id: 'an_bang', key: 'anbang', name: 'An Bang', kim: 50 },
+  { id: 'hiep_cot', key: 'hiepcot', name: 'Hiệp Cốt', kim: 40 },
+  { id: 'nhu_tinh', key: 'nhutinh', name: 'Nhu Tình', kim: 40 },
   { id: 'dong_sat', key: 'dongsat', name: 'Động Sát', kim: 35 },
   { id: 'dinh_quoc', key: 'dinhquoc', name: 'Định Quốc', kim: 30 },
   { id: 'thien_hoang', key: 'thienhoang', name: 'Thiên Hoàng', kim: 30 },
@@ -93,7 +95,7 @@ const GOLD_SET_SHARE_PRIORITY = [
 ];
 
 export function pickGoldSetShareTransfers(snapshots, {
-  enabledSetIds = ['kim_phong', 'thien_hoang', 'dinh_quoc', 'dong_sat', 'an_bang'],
+  enabledSetIds = ['kim_phong', 'thien_hoang', 'dinh_quoc', 'dong_sat', 'hiep_cot', 'nhu_tinh', 'an_bang'],
   manual = false,
   now = Date.now(),
   sentAtMap = new Map(),

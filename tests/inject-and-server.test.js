@@ -64,15 +64,16 @@ test('All generated volamidle.vn injection scripts parse with zero syntax errors
   assert.equal(auto.includes('__CFG__'), false);
   assert.equal(auto.includes('__VER__'), false);
   assert.equal(auto.includes(SCRIPT_VER), true);
-  assert.equal(auto.includes('attendance < 11'), true);
-  assert.equal(auto.includes('runs_started < 33'), true);
-  assert.equal(auto.includes('tree-honor'), true);
+  assert.equal(auto.includes('evDongSonEnabled'), true);
+  assert.equal(auto.includes('openDongSonBox'), true);
+  assert.equal(auto.includes('satDailyLimit'), true);
   assert.equal(auto.includes('world-boss-native-hud'), true);
   assert.equal(mailSend.includes('/api/mail/send'), true);
   assert.equal(mailClaim.includes('/api/mail/'), true);
 
   const uiJs = fs.readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
-  assert.equal(uiJs.includes('aEvXmasTreeHonor'), true);
+  assert.equal(uiJs.includes('aEvDongSon'), true);
+  assert.equal(uiJs.includes('aSatDailyLimit'), true);
   assert.equal(uiJs.includes('aCharSlot'), true);
 });
 

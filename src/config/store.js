@@ -23,6 +23,8 @@ export const EXCHANGE_GOLD_SET_OPTIONS = [
   { id: 'thien_hoang', key: 'thienhoang', label: 'Thiên Hoàng (30K)', grp: 35, kim: 30, defaultOn: true },
   { id: 'dinh_quoc', key: 'dinhquoc', label: 'Định Quốc (30K)', grp: 33, kim: 30, defaultOn: true },
   { id: 'dong_sat', key: 'dongsat', label: 'Động Sát (35K)', grp: 30, kim: 35, defaultOn: false },
+  { id: 'hiep_cot', key: 'hiepcot', label: 'Hiệp Cốt (40K)', grp: 37, kim: 40, defaultOn: false },
+  { id: 'nhu_tinh', key: 'nhutinh', label: 'Nhu Tình (40K)', grp: 38, kim: 40, defaultOn: false },
   { id: 'an_bang', key: 'anbang', label: 'An Bang (50K)', grp: 34, kim: 50, defaultOn: false }
 ];
 
@@ -175,6 +177,7 @@ export function defaultAutoConfig(role = 'CLONE') {
     doWorldBossHk: true,
     doFieldGoldBoss: true,
     doAssassinBoat: true,
+    satDailyLimit: 20,
     autoUseLdt: true,
     useQtyLdt: 0,
     autoBuyLdt: false,
@@ -215,15 +218,8 @@ export function defaultAutoConfig(role = 'CLONE') {
     ensureAutoCombat: true,
     autoCloseIdleSec: 300,
     autoRide: false,
-    evChristmasCheckIn: true,
-    evChristmasEscort: true,
-    evChristmasBoss: true,
-    evChristmasTree: true,
-    evChristmasTreeHonor: true,
-    evChristmasShopItems: [],
-    evChristmasContribute: false,
-    evChristmasContributeTarget: 0,
-    evSeasonalExchange: false,
+    evDongSonEnabled: false,
+    evDongSonMaxBoxes: 8,
     evGhHarvestEnabled: false,
     evGhHarvestMode: 'free',
     evGhFreeWaitFull: false,
@@ -289,6 +285,7 @@ export function compactFarmPreset() {
     doWorldBossHk: true,
     doFieldGoldBoss: true,
     doAssassinBoat: true,
+    satDailyLimit: 20,
     autoUseLdt: true,
     useQtyLdt: 0,
     autoBuyLdt: false,
@@ -329,15 +326,8 @@ export function compactFarmPreset() {
     ensureAutoCombat: true,
     autoCloseIdleSec: 300,
     autoRide: false,
-    evChristmasCheckIn: true,
-    evChristmasEscort: true,
-    evChristmasBoss: true,
-    evChristmasTree: true,
-    evChristmasTreeHonor: true,
-    evChristmasShopItems: [],
-    evChristmasContribute: false,
-    evChristmasContributeTarget: 0,
-    evSeasonalExchange: false,
+    evDongSonEnabled: false,
+    evDongSonMaxBoxes: 8,
     evGhHarvestEnabled: false,
     evGhHarvestMode: 'free',
     evGhFreeWaitFull: false,
@@ -659,11 +649,10 @@ export function normalizeAccount(raw = {}, existing = null) {
   mergedAuto.afterDailyMode = wantTowerMode ? 'tower' : 'farm';
   mergedAuto.thap = wantTowerMode;
   mergedAuto.afterDailyFarm = !wantTowerMode;
-  mergedAuto.evChristmasShopItems = Array.isArray(mergedAuto.evChristmasShopItems)
-    ? [...new Set(mergedAuto.evChristmasShopItems.map((x) => String(x || '').trim()).filter(Boolean))]
-    : [];
-  mergedAuto.evChristmasContribute = Boolean(mergedAuto.evChristmasContribute);
-  mergedAuto.evChristmasContributeTarget = Math.max(0, Math.min(770, Math.floor(Number(mergedAuto.evChristmasContributeTarget) || 0)));
+  mergedAuto.sellSharedGoldSets = [];
+  mergedAuto.evDongSonEnabled = Boolean(mergedAuto.evDongSonEnabled);
+  mergedAuto.evDongSonMaxBoxes = Math.max(1, Math.min(8, Math.floor(Number(mergedAuto.evDongSonMaxBoxes) || 8)));
+  mergedAuto.satDailyLimit = Number(mergedAuto.satDailyLimit) === 40 ? 40 : 20;
   mergedAuto.preferredServer = String(mergedAuto.preferredServer || '').trim();
   const normSect = normalizeSectInfo({
     sectShort: raw.sectShort ?? existing?.sectShort ?? '',

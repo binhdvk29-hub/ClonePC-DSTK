@@ -143,3 +143,10 @@ test('autopilot-template retries tower-ease errors after 60s with clear logs', (
   assert.ok(tpl.includes('Chưa thấy LB Hồi Tháp trong túi sau khi mua'));
   assert.ok(!tpl.includes("br.reason === 'busy' ? 10000 : 10 * 60000"));
 });
+
+test('autopilot-template clears stale reward pending keys & reloads during VA after 3/3 retry exhaustion', () => {
+  const tpl = fs.readFileSync(path.join(process.cwd(), 'src/inject/autopilot-template.js'), 'utf8');
+  assert.ok(tpl.includes('if (protectedBattle && (state.rewardRetryClicks < 3 || elapsed < 20000))'));
+  assert.ok(tpl.includes('Khóa giao dịch kẹt sau 3/3 lần thử trong VA — tự dọn & tải lại tab...'));
+  assert.ok(tpl.includes('clearStaleRewardPendingKeys();'));
+});

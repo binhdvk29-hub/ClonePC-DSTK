@@ -230,7 +230,13 @@ export function defaultAutoConfig(role = 'CLONE') {
     evGhAutoTasks: false,
     evGhAutoUpgrade: false,
     evGhUpgradeUseRare: false,
-    evGhGateUnlocked: false
+    evGhGateUnlocked: false,
+    tkcEnabled: false,
+    tkcAutoEnter: true,
+    tkcAutoBuy: false,
+    tkcMaxTicketsPerDay: 1,
+    tkcMinKnbKeep: 500,
+    tkcStopAfterWeekGoal: false
   };
 }
 
@@ -339,7 +345,13 @@ export function compactFarmPreset() {
     evGhAutoTasks: false,
     evGhAutoUpgrade: false,
     evGhUpgradeUseRare: false,
-    evGhGateUnlocked: false
+    evGhGateUnlocked: false,
+    tkcEnabled: false,
+    tkcAutoEnter: true,
+    tkcAutoBuy: false,
+    tkcMaxTicketsPerDay: 1,
+    tkcMinKnbKeep: 500,
+    tkcStopAfterWeekGoal: false
   };
 }
 
@@ -656,6 +668,12 @@ export function normalizeAccount(raw = {}, existing = null) {
   mergedAuto.evDongSonMaxBoxes = Math.max(1, Math.min(8, Math.floor(Number(mergedAuto.evDongSonMaxBoxes) || 8)));
   mergedAuto.satDailyLimit = Number(mergedAuto.satDailyLimit) === 40 ? 40 : 20;
   mergedAuto.evGhAutoPlant = Boolean(mergedAuto.evGhAutoPlant);
+  mergedAuto.tkcEnabled = Boolean(mergedAuto.tkcEnabled);
+  mergedAuto.tkcAutoEnter = mergedAuto.tkcAutoEnter !== false;
+  mergedAuto.tkcAutoBuy = Boolean(mergedAuto.tkcAutoBuy);
+  mergedAuto.tkcMaxTicketsPerDay = Math.max(1, Math.min(10, Math.floor(Number(mergedAuto.tkcMaxTicketsPerDay) || 1)));
+  mergedAuto.tkcMinKnbKeep = Math.max(0, Math.min(1000000, Math.floor(Number(mergedAuto.tkcMinKnbKeep) ?? 500)));
+  mergedAuto.tkcStopAfterWeekGoal = Boolean(mergedAuto.tkcStopAfterWeekGoal);
   mergedAuto.preferredServer = String(mergedAuto.preferredServer || '').trim();
   const normSect = normalizeSectInfo({
     sectShort: raw.sectShort ?? existing?.sectShort ?? '',

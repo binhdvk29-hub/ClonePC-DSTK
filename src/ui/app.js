@@ -3855,97 +3855,10 @@ document.getElementById('proxyListEdit').addEventListener('click', async (ev) =>
   } catch (err) { alert(err.message); }
 });
 
-// Update & Exit
+// Update & Exit (cô lập nút Cập Nhật trong index.html)
 async function refreshUpdateStatus(force = false) {
-  try {
-    const st = await api(`/api/system/update-status${force ? '?force=1' : ''}`);
-    const badge = document.getElementById('buildBadge');
-    if (badge) {
-      const verTag = st.currentReleaseTag || (st.currentVersion ? `v${st.currentVersion}` : (st.currentBuildId || 'dev'));
-      badge.dataset.baseText = `ĐSTK Clone ${verTag} · Headless CDP`;
-      badge.textContent = `${badge.dataset.baseText} · Max ${state.settings?.maxAccountsPerIp || 4}/IP`;
-    }
-    const btn = document.getElementById('btnUpdateApp');
-    if (btn) {
-      if (st.hasStagedUpdate || st.hasSourceChanges || st.hasGithubUpdate) {
-        btn.classList.add('success');
-        const labelTag = st.githubTargetId ? ` (${st.githubTargetId})` : '';
-        btn.textContent = st.hasGithubUpdate ? `🔄 Cập nhật GitHub${labelTag}!` : '🔄 Cập nhật (Có bản mới!)';
-        btn.title = st.githubNotes || 'Bấm để cập nhật bản mới';
-      } else if (st.githubError) {
-        btn.classList.remove('success');
-        btn.textContent = '⚠ Lỗi kiểm tra GitHub';
-        btn.title = st.githubError;
-      } else {
-        btn.classList.remove('success');
-        btn.textContent = '🔄 Cập nhật App';
-        btn.title = 'Kiểm tra và cập nhật phiên bản mới từ GitHub';
-      }
-    }
-    return st;
-  } catch { return null; }
+  return window.__vlmRefreshUpdateStatus ? window.__vlmRefreshUpdateStatus(force) : null;
 }
-
-document.getElementById('btnUpdateApp').onclick = async () => {
-  const btn = document.getElementById('btnUpdateApp');
-  if (btn) { btn.disabled = true; btn.textContent = '⏳ Đang kiểm tra GitHub...'; }
-  try {
-    const st = await refreshUpdateStatus(true);
-    if (st && st.isPortable && !st.hasStagedUpdate && !st.hasSourceChanges && !st.hasGithubUpdate && !st.canBuildFromSource) {
-      if (st.githubError) {
-        alert(`Không kiểm tra được bản cập nhật từ GitHub (${st.currentReleaseTag || st.currentBuildId}).\nLý do: ${st.githubError}`);
-      } else {
-        alert(`Đang chạy bản mới nhất (${st.currentReleaseTag || st.currentBuildId}) từ GitHub.`);
-      }
-      return;
-    }
-    const useGithub = Boolean(st?.isPortable && !st.hasStagedUpdate && !st.hasSourceChanges && st.hasGithubUpdate);
-    let msg = 'Build lại bản Windows Portable (dist/ClonePC) ngay bây giờ?';
-    if (st?.isPortable) {
-      msg = useGithub
-        ? `Phát hiện bản mới (${st.githubTargetId}). App sẽ tải cập nhật, lưu phiên & tự khởi động lại. Tiếp tục?`
-        : (st.hasStagedUpdate ? `Phát hiện bản build mới (${st.stagedBuildId}). Cập nhật & khởi động lại?` : 'Đóng gói lại & tự khởi động lại App?');
-    }
-    if (!confirm(msg)) return;
-    const overlay = document.getElementById('updateOverlay');
-    const msgEl = document.getElementById('updateOverlayMsg');
-    if (st?.isPortable && overlay) overlay.style.display = 'flex';
-    const res = await api('/api/system/apply-update', 'POST', { rebuildIfNeeded: true, openUiAfterRestart: false, source: useGithub ? 'github' : 'auto' });
-    if (res.restarting) {
-      if (overlay) overlay.style.display = 'flex';
-      const oldBuild = st?.currentBuildId || '';
-      const deadline = Date.now() + 90000;
-      const pollReady = async () => {
-        if (Date.now() > deadline) {
-          if (msgEl) msgEl.textContent = 'Quá thời gian chờ. Vui lòng nhấn F5.';
-          return;
-        }
-        try {
-          const h = await fetch('/api/health', { cache: 'no-store' });
-          if (h.ok) {
-            const hj = await h.json().catch(() => ({}));
-            if (!oldBuild || hj.buildId !== oldBuild || Date.now() > deadline - 80000) {
-              window.location.reload();
-              return;
-            }
-          }
-        } catch {}
-        setTimeout(pollReady, 1200);
-      };
-      setTimeout(pollReady, 1800);
-    } else {
-      if (overlay) overlay.style.display = 'none';
-      alert(res.message || 'Đã cập nhật xong!');
-      refreshUpdateStatus();
-    }
-  } catch (err) {
-    const overlay = document.getElementById('updateOverlay');
-    if (overlay) overlay.style.display = 'none';
-    alert(err.message);
-  } finally {
-    if (btn) { btn.disabled = false; refreshUpdateStatus(false); }
-  }
-};
 
 document.getElementById('btnExitApp').onclick = async () => {
   if (!confirm('Thoát hoàn toàn ứng dụng và tắt sạch tất cả trình duyệt ảo để giải phóng 100% RAM?')) return;

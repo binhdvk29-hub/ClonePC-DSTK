@@ -2154,7 +2154,7 @@ export class Coordinator extends EventEmitter {
       if (msg.data.ghGateUnlocked === true) {
         const curAccGate = this.store.getAccount(accountId);
         if (curAccGate && curAccGate.autoConfig && !curAccGate.autoConfig.evGhGateUnlocked) {
-          this.store.updateAccount(accountId, { autoConfig: { ...curAccGate.autoConfig, evGhGateUnlocked: true } });
+          this.store.upsertAccount({ ...curAccGate, autoConfig: { ...curAccGate.autoConfig, evGhGateUnlocked: true } });
         }
       }
       if (msg.data.adHocWorldBoss && Number(msg.data.adHocWorldBoss.startsAt) > 0) {
@@ -5920,7 +5920,7 @@ export class Coordinator extends EventEmitter {
       : this.store.listAccounts();
     for (const acc of targets) {
       const nextAuto = { ...(acc.autoConfig || {}), evGhGateUnlocked: true };
-      this.store.updateAccount(acc.id, { autoConfig: nextAuto });
+      this.store.upsertAccount({ ...acc, autoConfig: nextAuto });
       const rt = this.workers.get(acc.id);
       if (rt) rt.evGateLocked = false;
       await this.pushAutoConfigToAccount(acc.id).catch(() => {});

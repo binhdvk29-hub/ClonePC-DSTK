@@ -221,6 +221,7 @@ export function defaultAutoConfig(role = 'CLONE') {
     evDongSonEnabled: false,
     evDongSonMaxBoxes: 8,
     evGhHarvestEnabled: false,
+    evGhAutoPlant: false,
     evGhHarvestMode: 'free',
     evGhFreeWaitFull: false,
     evGhKnbTiers: [],
@@ -329,6 +330,7 @@ export function compactFarmPreset() {
     evDongSonEnabled: false,
     evDongSonMaxBoxes: 8,
     evGhHarvestEnabled: false,
+    evGhAutoPlant: false,
     evGhHarvestMode: 'free',
     evGhFreeWaitFull: false,
     evGhKnbTiers: [],
@@ -653,6 +655,7 @@ export function normalizeAccount(raw = {}, existing = null) {
   mergedAuto.evDongSonEnabled = Boolean(mergedAuto.evDongSonEnabled);
   mergedAuto.evDongSonMaxBoxes = Math.max(1, Math.min(8, Math.floor(Number(mergedAuto.evDongSonMaxBoxes) || 8)));
   mergedAuto.satDailyLimit = Number(mergedAuto.satDailyLimit) === 40 ? 40 : 20;
+  mergedAuto.evGhAutoPlant = Boolean(mergedAuto.evGhAutoPlant);
   mergedAuto.preferredServer = String(mergedAuto.preferredServer || '').trim();
   const normSect = normalizeSectInfo({
     sectShort: raw.sectShort ?? existing?.sectShort ?? '',

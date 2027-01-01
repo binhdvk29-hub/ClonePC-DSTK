@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -105,6 +106,10 @@ namespace ClonePCLauncher
         private volatile bool _isExiting = false;
         private volatile bool _restarting = false;
         private int _activePort = 8797;
+        private IntPtr _bigIconHandle = IntPtr.Zero;
+        private IntPtr _smallIconHandle = IntPtr.Zero;
+        private System.Windows.Forms.Timer _iconTimer;
+        private readonly HashSet<IntPtr> _brandedWindows = new HashSet<IntPtr>();
 
         public LauncherContext(bool noUi, int portOverride)
         {
@@ -160,6 +165,7 @@ namespace ClonePCLauncher
             RotateLogIfNeeded();
 
             SetupTrayIcon();
+            SetupWindowIconBranding();
             SystemEvents.SessionEnding += OnSessionEnding;
 
             if (!StartBackend())
@@ -305,6 +311,150 @@ namespace ClonePCLauncher
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool CloseHandle(IntPtr hObject);
+
+        private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+        [DllImport("user32.dll")]
+        private static extern int GetWindowTextLength(IntPtr hWnd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Auto)]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr LoadImage(IntPtr hinst, string lpszName, uint uType, int cxDesired, int cyDesired, uint fuLoad);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool DestroyIcon(IntPtr hIcon);
+
+        [DllImport("shell32.dll")]
+        private static extern int SHGetPropertyStoreForWindow(IntPtr hwnd, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore propertyStore);
+
+        [ComImport]
+        [Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")]
+        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IPropertyStore
+        {
+            int GetCount(out uint cProps);
+            int GetAt(uint iProp, out PROPERTYKEY pkey);
+            int GetValue(ref PROPERTYKEY key, out PROPVARIANT pv);
+            int SetValue(ref PROPERTYKEY key, ref PROPVARIANT pv);
+            int Commit();
+        }
+
+        [StructLayout(LayoutKind.Sequential, Pack = 4)]
+        private struct PROPERTYKEY
+        {
+            public Guid fmtid;
+            public uint pid;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PROPVARIANT
+        {
+            public ushort vt;
+            public ushort wReserved1;
+            public ushort wReserved2;
+            public ushort wReserved3;
+            public IntPtr pwszVal;
+            public IntPtr extra;
+        }
+
+        private void SetupWindowIconBranding()
+        {
+            try
+            {
+                string icoPath = Path.Combine(_exeDir, "app.ico");
+                if (!File.Exists(icoPath)) icoPath = Path.Combine(_appRootDir, "src", "ui", "favicon.ico");
+                if (File.Exists(icoPath))
+                {
+                    _bigIconHandle = LoadImage(IntPtr.Zero, icoPath, 1, 48, 48, 0x0010);
+                    _smallIconHandle = LoadImage(IntPtr.Zero, icoPath, 1, 16, 16, 0x0010);
+                }
+                else
+                {
+                    Icon exeIco = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                    if (exeIco != null)
+                    {
+                        _bigIconHandle = new Icon(exeIco, 48, 48).Handle;
+                        _smallIconHandle = new Icon(exeIco, 16, 16).Handle;
+                    }
+                }
+            }
+            catch { }
+
+            _iconTimer = new System.Windows.Forms.Timer();
+            _iconTimer.Interval = 2000;
+            _iconTimer.Tick += delegate { ApplyCustomIconToAppWindows(); };
+            _iconTimer.Start();
+        }
+
+        private void ApplyCustomIconToAppWindows()
+        {
+            if (_isExiting) return;
+            try
+            {
+                Guid iidStore = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
+                Guid fmtAppUserModel = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
+                PROPERTYKEY pkeyAppId = new PROPERTYKEY { fmtid = fmtAppUserModel, pid = 5 };
+                PROPERTYKEY pkeyIconRes = new PROPERTYKEY { fmtid = fmtAppUserModel, pid = 3 };
+                PROPERTYKEY pkeyDisplayName = new PROPERTYKEY { fmtid = fmtAppUserModel, pid = 4 };
+                string exeRes = Application.ExecutablePath + ",0";
+
+                EnumWindows(delegate (IntPtr hWnd, IntPtr lParam)
+                {
+                    if (!IsWindowVisible(hWnd)) return true;
+                    int len = GetWindowTextLength(hWnd);
+                    if (len <= 0 || len > 300) return true;
+                    StringBuilder sb = new StringBuilder(len + 1);
+                    GetWindowText(hWnd, sb, sb.Capacity);
+                    string title = sb.ToString();
+                    if (!title.Contains("ĐSTK Clone") && !title.Contains("Võ Lâm Idle")) return true;
+
+                    if (_bigIconHandle != IntPtr.Zero) SendMessage(hWnd, 0x0080, (IntPtr)1, _bigIconHandle);
+                    if (_smallIconHandle != IntPtr.Zero) SendMessage(hWnd, 0x0080, IntPtr.Zero, _smallIconHandle);
+
+                    if (!_brandedWindows.Contains(hWnd))
+                    {
+                        _brandedWindows.Add(hWnd);
+                        IPropertyStore store;
+                        if (SHGetPropertyStoreForWindow(hWnd, ref iidStore, out store) == 0 && store != null)
+                        {
+                            try
+                            {
+                                SetPropString(store, ref pkeyAppId, "DSTKClone.App");
+                                SetPropString(store, ref pkeyIconRes, exeRes);
+                                SetPropString(store, ref pkeyDisplayName, "ĐSTK Clone");
+                                store.Commit();
+                            }
+                            finally
+                            {
+                                Marshal.ReleaseComObject(store);
+                            }
+                        }
+                    }
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch { }
+        }
+
+        private static void SetPropString(IPropertyStore store, ref PROPERTYKEY key, string value)
+        {
+            PROPVARIANT pv = new PROPVARIANT();
+            pv.vt = 31; // VT_LPWSTR
+            pv.pwszVal = Marshal.StringToCoTaskMemUni(value);
+            try { store.SetValue(ref key, ref pv); }
+            finally { Marshal.FreeCoTaskMem(pv.pwszVal); }
+        }
 
         private void EnsureKillOnCloseJob()
         {
@@ -803,6 +953,13 @@ namespace ClonePCLauncher
         {
             if (disposing)
             {
+                if (_iconTimer != null)
+                {
+                    try { _iconTimer.Stop(); _iconTimer.Dispose(); } catch { }
+                    _iconTimer = null;
+                }
+                if (_bigIconHandle != IntPtr.Zero) { try { DestroyIcon(_bigIconHandle); } catch { } _bigIconHandle = IntPtr.Zero; }
+                if (_smallIconHandle != IntPtr.Zero) { try { DestroyIcon(_smallIconHandle); } catch { } _smallIconHandle = IntPtr.Zero; }
                 SystemEvents.SessionEnding -= OnSessionEnding;
                 CleanupTray();
                 ReleaseJobObject(false);

@@ -40,11 +40,11 @@ test('autopilot-template.js has cutover 2027-01-01, Seed Gate, Golden Harvest, a
   new vm.Script(runnable, { filename: 'autopilot-template.js' });
 });
 
-test('ui/index.html and ui/app.js include Seed Gate banner, cutover flip, Golden Harvest UI, and VA Free/KNB runs', () => {
+test('ui/index.html and ui/app.js include Golden Harvest UI (with auto-plant) and VA Free/KNB runs', () => {
   const html = fs.readFileSync(path.join(ROOT, 'src/ui/index.html'), 'utf8');
   const app = fs.readFileSync(path.join(ROOT, 'src/ui/app.js'), 'utf8');
   assert.ok(html.includes('id="evSeedGateBanner"'));
-  assert.ok(app.includes('Đợi 8h, sau khi bạn Gieo cây, các chức năng sẽ mở lại, để các bạn không bỏ lỡ nhiệm vụ EV'));
+  assert.ok(app.includes('aEvGhAutoPlant'));
   assert.ok(app.includes('EV_GH_CUTOVER_MS = 1798736400000'));
   assert.ok(app.includes('Sự kiện: Hái Quả Hoàng Kim'));
   assert.ok(app.includes('⛩️ Vượt Ải hôm nay:'));

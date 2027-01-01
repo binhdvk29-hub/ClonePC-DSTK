@@ -1264,7 +1264,7 @@ test('Smart Farm Map (__SMART__): ConfigStore normalization, UI option, and comp
 
 test('Dong Son Kim Tien & 7-set HKC + Sat Thu 20/40 use valid game API payloads', () => {
   const patcherJs = fs.readFileSync(path.join(process.cwd(), 'src', 'inject', 'game-patcher.js'), 'utf8');
-  assert.ok(patcherJs.includes('localRewardAction("/api/reward-wallet/event", { slot: m0, turn: t })'));
+  assert.ok(patcherJs.includes('localRewardAction("/api/reward-wallet/event", { slot: m0, turn: t + 1 })'));
   assert.ok(patcherJs.includes('hiep_cot: "hiepcot"') && patcherJs.includes('nhu_tinh: "nhutinh"'));
 
   const tplJs = fs.readFileSync(path.join(process.cwd(), 'src', 'inject', 'autopilot-template.js'), 'utf8');

@@ -785,11 +785,12 @@ window.__VLM_GAME_STATE__ = {
       const total = arr.length || 8;
       const opened = Array.isArray(used) ? used.length : 0;
       const nextCost = (opened < total && arr[opened]) ? (Number(arr[opened][0]) || 0) : 0;
+      const prices = arr.map(function (x) { return Number(x && x[0]) || 0; });
       const day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
       const knbWon = (typeof oe !== "undefined" && oe && oe.wallet && oe.wallet.dongSonKnb && oe.wallet.dongSonKnb.day === day)
         ? (Number(oe.wallet.dongSonKnb.knb) || 0) : 0;
-      return { tokens: tokens, opened: opened, total: total, nextCost: nextCost, knbWon: knbWon };
-    }, { tokens: 0, opened: 0, total: 8, nextCost: 0, knbWon: 0 });
+      return { tokens: tokens, opened: opened, total: total, nextCost: nextCost, prices: prices, knbWon: knbWon };
+    }, { tokens: 0, opened: 0, total: 8, nextCost: 0, prices: [], knbWon: 0 });
     const lbOk = safe(function () {
       if (o.lvl < 20) return false;
       if (typeof sourceAssassinBudget !== "undefined" && sourceAssassinBudget &&
@@ -1051,6 +1052,7 @@ window.__VLM_GAME_STATE__ = {
       dongSonOpened: dongSon.opened,
       dongSonTotal: dongSon.total,
       dongSonNextCost: dongSon.nextCost,
+      dongSonPrices: dongSon.prices,
       dongSonKnbWon: dongSon.knbWon,
       boatLeft: boatLeft,
       dgAvailable: dgAvailable,
@@ -5127,11 +5129,21 @@ window.__VLM_REWARDS__ = {
       if (typeof localRewardPending === "function" && localRewardPending()) return { ok: false, reason: "pending" };
       if (typeof localEquipmentJobs !== "undefined" && localEquipmentJobs && localEquipmentJobs.size > 0) return { ok: false, reason: "equip_busy" };
       if (window.localGameStorage && window.localGameStorage.frozen) return { ok: false, reason: "frozen" };
+      if (window.localGameStorage && window.localGameStorage.pending) return { ok: false, reason: "storage_pending" };
+      if (typeof localTownOnlyEnabled === "function" && localTownOnlyEnabled() && typeof localTownReady === "function" && !localTownReady()) return { ok: false, reason: "need_town" };
       if (typeof localRewardAction === "function") {
-        const r = await localRewardAction("/api/reward-wallet/event", { slot: m0, turn: t });
+        localRewardAction.lastError = "";
+        const r = await localRewardAction("/api/reward-wallet/event", { slot: m0, turn: t + 1 });
         const pAfter = typeof Q === "function" ? Q() : null;
         const usedAfter = (typeof localEventDailyItems === "function" && pAfter) ? localEventDailyItems(pAfter) : [];
-        return { ok: Boolean(r) || usedAfter.length > t, turn: t, cost: cost, result: r || null };
+        const okNow = Boolean(r) || usedAfter.length > t;
+        return {
+          ok: okNow,
+          turn: t,
+          cost: cost,
+          result: r || null,
+          reason: okNow ? "" : String((localRewardAction && localRewardAction.lastError) || "action_failed")
+        };
       }
       return { ok: false, reason: "no_fn" };
     } catch (err) {

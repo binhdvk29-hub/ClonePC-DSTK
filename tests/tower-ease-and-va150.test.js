@@ -85,14 +85,19 @@ test('__VLM_TOWER_EASE__ buys only when tokens=0, !boughtToday, knb>=50; blocks 
   assert.equal(r.reason, 'insufficient_knb');
   assert.equal(buyCalls, 0);
 
-  // 2. Enough KNB -> buy succeeds and calls load(true)
+  // 2. Enough KNB outside town -> need_town; inside town -> buy succeeds and calls load(true)
   ctx.o.knb = 100;
+  r = await bridge.buy();
+  assert.equal(r.ok, false);
+  assert.equal(r.reason, 'need_town');
+  ctx.l.town = true;
   loadCalls = [];
   r = await bridge.buy();
   assert.equal(r.ok, true);
   assert.equal(buyCalls, 1);
   assert.equal(state.tokens, 1);
   assert.ok(loadCalls.includes(true), 'buy must refresh towerEase.load(true)');
+  ctx.l.town = false;
 
   // 3. Cannot use while inTower
   ctx.l.tower = true;

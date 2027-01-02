@@ -15,16 +15,16 @@ let hkmpSelectedTarget = '';
 let hkmpBusy = false;
 
 const HKMP_FACTION_SETS = [
-  { faction: 'Thiếu Lâm phái', sets: [{ grp: 1, name: 'Mộng Long' }, { grp: 2, name: 'Phục Ma' }, { grp: 3, name: 'Tứ Không' }] },
-  { faction: 'Thiên Vương Bang', sets: [{ grp: 4, name: 'Hám Thiên' }, { grp: 5, name: 'Kế Nghiệp' }, { grp: 6, name: 'Ngự Long' }] },
-  { faction: 'Nga My phái', sets: [{ grp: 7, name: 'Vô Gian' }, { grp: 8, name: 'Vô Ma' }, { grp: 9, name: 'Vô Trần' }] },
-  { faction: 'Thúy Yên môn', sets: [{ grp: 10, name: 'Tê Hoàng' }, { grp: 11, name: 'Bích Hải' }] },
-  { faction: 'Ngũ Độc Giáo', sets: [{ grp: 12, name: 'U Lung' }, { grp: 13, name: 'Minh Ảo' }, { grp: 14, name: 'Chú Phược' }] },
-  { faction: 'Đường Môn', sets: [{ grp: 15, name: 'Băng Hàn' }, { grp: 16, name: 'Thiên Quang' }, { grp: 17, name: 'Sâm Hoang' }, { grp: 18, name: 'Địa Phách' }] },
-  { faction: 'Cái Bang', sets: [{ grp: 19, name: 'Đồng Cừu' }, { grp: 20, name: 'Địch Khái' }] },
-  { faction: 'Thiên Nhẫn Giáo', sets: [{ grp: 21, name: 'Ma Sát' }, { grp: 22, name: 'Ma Hoàng' }, { grp: 23, name: 'Ma Thị' }] },
-  { faction: 'Võ Đang phái', sets: [{ grp: 24, name: 'Lăng Nhạc' }, { grp: 25, name: 'Cập Phong' }] },
-  { faction: 'Côn Lôn phái', sets: [{ grp: 26, name: 'Sương Tinh' }, { grp: 27, name: 'Lôi Khung' }, { grp: 28, name: 'Vụ Ảo' }] }
+  { faction: 'Thiếu Lâm phái', sets: [{ grp: 1, name: 'Mộng Long', path: 'TL Quyền' }, { grp: 2, name: 'Phục Ma', path: 'TL Bổng' }, { grp: 3, name: 'Tứ Không', path: 'TL Đao' }] },
+  { faction: 'Thiên Vương Bang', sets: [{ grp: 4, name: 'Hám Thiên', path: 'TV Chùy' }, { grp: 5, name: 'Kế Nghiệp', path: 'TV Thương' }, { grp: 6, name: 'Ngự Long', path: 'TV Đao' }] },
+  { faction: 'Nga My phái', sets: [{ grp: 7, name: 'Vô Gian', path: 'NM Kiếm' }, { grp: 8, name: 'Vô Ma', path: 'NM Chưởng' }, { grp: 9, name: 'Vô Trần', path: 'NM Buff' }] },
+  { faction: 'Thúy Yên môn', sets: [{ grp: 10, name: 'Tê Hoàng', path: 'TY Đơn Đao' }, { grp: 11, name: 'Bích Hải', path: 'TY Song Đao' }] },
+  { faction: 'Ngũ Độc Giáo', sets: [{ grp: 12, name: 'U Lung', path: 'NĐ Chưởng' }, { grp: 13, name: 'Minh Ảo', path: 'NĐ Đao' }, { grp: 14, name: 'Chú Phược', path: 'NĐ Bùa' }] },
+  { faction: 'Đường Môn', sets: [{ grp: 15, name: 'Băng Hàn', path: 'ĐM Phi Đao' }, { grp: 16, name: 'Thiên Quang', path: 'ĐM Nỏ' }, { grp: 17, name: 'Sâm Hoang', path: 'ĐM Phi Tiêu' }, { grp: 18, name: 'Địa Phách', path: 'ĐM Bẫy' }] },
+  { faction: 'Cái Bang', sets: [{ grp: 19, name: 'Đồng Cừu', path: 'CB Rồng' }, { grp: 20, name: 'Địch Khái', path: 'CB Bổng' }] },
+  { faction: 'Thiên Nhẫn Giáo', sets: [{ grp: 21, name: 'Ma Sát', path: 'TN Kích' }, { grp: 22, name: 'Ma Hoàng', path: 'TN Bùa' }, { grp: 23, name: 'Ma Thị', path: 'TN Đao' }] },
+  { faction: 'Võ Đang phái', sets: [{ grp: 24, name: 'Lăng Nhạc', path: 'VĐ Khí' }, { grp: 25, name: 'Cập Phong', path: 'VĐK' }] },
+  { faction: 'Côn Lôn phái', sets: [{ grp: 26, name: 'Sương Tinh', path: 'CL Đao' }, { grp: 27, name: 'Lôi Khung', path: 'CL Kiếm' }, { grp: 28, name: 'Vụ Ảo', path: 'CL Bùa' }] }
 ];
 
 function renderHkmpTargetOptionsHtml() {
@@ -35,7 +35,7 @@ function renderHkmpTargetOptionsHtml() {
       const opts = [`<option value="${esc(fVal)}" ${hkmpSelectedTarget === fVal ? 'selected' : ''}>★ Cả phái ${esc(fShort)} (${f.sets.length} bộ)</option>`]
         .concat(f.sets.map((s) => {
           const sVal = `grp:${s.grp}`;
-          return `<option value="${esc(sVal)}" ${hkmpSelectedTarget === sVal ? 'selected' : ''}>• Bộ ${esc(s.name)}</option>`;
+          return `<option value="${esc(sVal)}" ${hkmpSelectedTarget === sVal ? 'selected' : ''}>• Bộ ${esc(s.name)} (${esc(s.path)})</option>`;
         }));
       return `<optgroup label="${esc(f.faction)}">${opts.join('')}</optgroup>`;
     })).join('');
@@ -1420,7 +1420,7 @@ function renderMailTab(body, acc) {
         </div>
         <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:3px 8px;max-height:170px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:4px;padding:6px;background:#fafbfd;">
           ${HKMP_FACTION_SETS.map((f) => f.sets.map((st) => `
-            <label class="ck" style="margin:0;font-size:12px;"><input type="checkbox" class="mktExGrp" value="${st.grp}" ${exGrpSet.has(st.grp) ? 'checked' : ''} /> ${esc(st.name)} <span style="color:#64748b;font-size:11px;">(${esc(f.faction.replace(/\s+(phái|Bang|Giáo|môn)$/i, ''))})</span></label>
+            <label class="ck" style="margin:0;font-size:12px;"><input type="checkbox" class="mktExGrp" value="${st.grp}" ${exGrpSet.has(st.grp) ? 'checked' : ''} /> ${esc(st.name)} <span style="color:#64748b;font-size:11px;">(${esc(st.path)})</span></label>
           `).join('')).join('')}
         </div>
         <div class="note" style="margin-top:4px;">Bật/tắt riêng từng acc tại tab <b>Auto</b>. Ngoại trừ đang Vượt Ải hoặc Boss HK theo giờ, acc đủ mảnh sẽ tự về Biện Kinh đóng gói bán ngay lập tức.</div>

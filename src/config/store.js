@@ -198,6 +198,7 @@ export function defaultAutoConfig(role = 'CLONE') {
     towerDailyLimit: 500,
     towerAfterLimitMode: 'farm',
     autoTowerEase: false,
+    autoSellMarketShards: false,
     targetPriority: 'near',
     antiLagCorner: true,
     antiLagDelaySec: 12,
@@ -313,6 +314,7 @@ export function compactFarmPreset() {
     towerDailyLimit: 500,
     towerAfterLimitMode: 'farm',
     autoTowerEase: false,
+    autoSellMarketShards: false,
     targetPriority: 'near',
     antiLagCorner: true,
     antiLagDelaySec: 12,
@@ -477,6 +479,8 @@ export function defaultSettings() {
     goldMinKeepVan: 12000,
     goldTargetTopupVan: 18000,
     goldDonorReserveVan: 25000,
+    marketSellShardMinPrice: 2000,
+    marketSellShardExcludeGrps: [],
     maxAccountsPerIp: MAX_ACCOUNTS_PER_IP,
     shiftRotationEnabled: true,
     shiftDurationMinutes: 90,
@@ -1027,6 +1031,10 @@ export class ConfigStore {
     next.goldMinKeepVan = Math.max(1000, Math.min(500000, Math.floor(Number(next.goldMinKeepVan) || 12000)));
     next.goldTargetTopupVan = Math.max(next.goldMinKeepVan + 1000, Math.min(1000000, Math.floor(Number(next.goldTargetTopupVan) || 18000)));
     next.goldDonorReserveVan = Math.max(5000, Math.min(2000000, Math.floor(Number(next.goldDonorReserveVan) || 25000)));
+    next.marketSellShardMinPrice = Math.max(1, Math.min(50000000, Math.floor(Number(next.marketSellShardMinPrice) || 2000)));
+    next.marketSellShardExcludeGrps = Array.isArray(next.marketSellShardExcludeGrps)
+      ? [...new Set(next.marketSellShardExcludeGrps.map((n) => Math.floor(Number(n) || 0)).filter((n) => n >= 1 && n <= 28))]
+      : [];
     next.shiftDurationMinutes = Math.max(10, Math.min(720, Number(next.shiftDurationMinutes) || 90));
     next.lowRamMode = next.lowRamMode !== false;
     next.preferHeadlessShell = next.preferHeadlessShell === true;

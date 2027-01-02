@@ -902,6 +902,33 @@ export function planHkmpPackBatches({ shards = [], existingPacked = [], freeSlot
   return { blocked: false, reason: '', preSendMailBatches, packBatches };
 }
 
+export function filterAndSortMarketShardOrders(orders, {
+  excludeGrps = [],
+  minPricePerShard = 2000,
+  claimedIds = new Map(),
+  now = Date.now()
+} = {}) {
+  const exSet = new Set(Array.isArray(excludeGrps) ? excludeGrps.map((n) => Math.floor(Number(n) || 0)).filter((n) => n >= 1 && n <= 28) : []);
+  const minUnit = Math.max(1, Number(minPricePerShard) || 2000);
+  const out = [];
+  for (const ord of (Array.isArray(orders) ? orders : [])) {
+    if (!ord || !ord.id || !ord.name) continue;
+    const id = Number(ord.id) || 0;
+    const count = Math.max(1, Math.floor(Number(ord.count) || 0));
+    const price = Math.max(0, Math.floor(Number(ord.price) || 0));
+    if (id <= 0 || price <= 0) continue;
+    const unitPrice = price / count;
+    if (unitPrice < minUnit) continue;
+    const exp = claimedIds instanceof Map ? (claimedIds.get(id) || 0) : 0;
+    if (exp > now) continue;
+    const grp = resolveHkmpSetGrp({ name: ord.name });
+    if (grp <= 0 || exSet.has(grp)) continue;
+    out.push({ ...ord, id, count, price, unitPrice, grp });
+  }
+  out.sort((a, b) => (b.unitPrice - a.unitPrice) || (b.price - a.price) || (a.id - b.id));
+  return out;
+}
+
 export class Coordinator extends EventEmitter {
   constructor(store) {
     super();
@@ -956,6 +983,9 @@ export class Coordinator extends EventEmitter {
     this._recordedMissSlotIds = new Set();
     this._bossKillStats = { date: '', slotId: '', slotDurationsSec: [], todayDurationsSec: [] };
     this._bossStepDebounceTimer = null;
+    this._marketSellTimer = null;
+    this._marketSellBusy = false;
+    this._claimedMarketOrderIds = new Map();
     this.vuotAiState = {
       running: false,
       preparing: false,
@@ -2097,6 +2127,8 @@ export class Coordinator extends EventEmitter {
       if (typeof msg.data.luong === 'number' && msg.data.luong > 0) rt.gold = Math.round(msg.data.luong);
       if (typeof msg.data.knb === 'number' && msg.data.knb >= 0) rt.knb = Math.round(msg.data.knb);
       if (msg.data.ten) this._onCharNameDetected(accountId, msg.data.ten);
+    } else if (msg.type === 'marketOrderAlert' && msg.data && Number(msg.data.orderId) > 0) {
+      this.runMarketShardSellScan({ orderId: Number(msg.data.orderId) }).catch(() => {});
     } else if (msg.type === 'telemetry' && msg.data && typeof msg.data === 'object') {
       rt.lastTelemetryAt = Date.now();
       rt.telemetry = msg.data;
@@ -3310,6 +3342,11 @@ export class Coordinator extends EventEmitter {
           this._emitState();
         }).catch(() => {});
       }, 12_000);
+    }
+    if (!this._marketSellTimer) {
+      this._marketSellTimer = setInterval(() => {
+        this.runMarketShardSellScan().catch(() => {});
+      }, 22_000);
     }
   }
 
@@ -6935,16 +6972,135 @@ export class Coordinator extends EventEmitter {
     this.startVuotAiRun({ pay: false }).catch(() => {});
   }
 
+  async runMarketShardSellScan({ orderId = null, manual = false } = {}) {
+    if (this._marketSellBusy) return { ok: true, sold: 0, skipped: 'busy' };
+    const allAccounts = this.store.listAccounts();
+    const settings = this.store.getSettings();
+    const minPrice = Math.max(1, Number(settings.marketSellShardMinPrice) || 2000);
+    const excludeGrps = Array.isArray(settings.marketSellShardExcludeGrps) ? settings.marketSellShardExcludeGrps : [];
+
+    const candidates = [];
+    for (const acc of allAccounts) {
+      if (!acc || !acc.enabled || !acc.autoConfig?.autoSellMarketShards) continue;
+      const rt = this.workers.get(acc.id);
+      const handle = this._getActiveHandle(rt);
+      if (!rt || !handle || !['RUNNING', 'PAUSED_VISIBLE'].includes(rt.status)) continue;
+      if (rt.transferInProgress || rt.telemetry?.inVuotAi || rt.telemetry?.vaPreparing || rt.telemetry?.inWorldBossArena) continue;
+      candidates.push({ acc, rt, handle });
+    }
+    if (candidates.length === 0) {
+      return { ok: true, sold: 0, ordersFound: 0, reason: manual ? 'no_enabled_accounts' : 'none' };
+    }
+
+    this._marketSellBusy = true;
+    try {
+      const now = Date.now();
+      for (const [k, exp] of this._claimedMarketOrderIds.entries()) {
+        if (exp <= now) this._claimedMarketOrderIds.delete(k);
+      }
+
+      let rawOrders = [];
+      for (const { handle } of candidates) {
+        try {
+          const r = await handle.evaluate(
+            `(async function(){ return window.__VLM_MARKET_SELLER__ ? await window.__VLM_MARKET_SELLER__.fetchShardOrders(${orderId ? Number(orderId) : 'null'}) : { ok: false, orders: [] }; })()`,
+            true,
+            10000
+          );
+          if (r && r.ok && Array.isArray(r.orders)) {
+            rawOrders = r.orders;
+            break;
+          }
+        } catch {}
+      }
+
+      const validOrders = filterAndSortMarketShardOrders(rawOrders, {
+        excludeGrps,
+        minPricePerShard: minPrice,
+        claimedIds: this._claimedMarketOrderIds,
+        now
+      });
+      if (validOrders.length === 0) {
+        if (manual) this._log(null, `🛒 [Bán mảnh Chợ] Quét ${rawOrders.length} đơn — không có đơn nào đạt ≥ ${minPrice.toLocaleString('vi-VN')} KNB/mảnh & ngoài danh sách ngoại trừ.`, 'info');
+        return { ok: true, sold: 0, ordersFound: rawOrders.length, validOrders: 0 };
+      }
+
+      const invMap = new Map();
+      for (const c of candidates) {
+        try {
+          const inv = await c.handle.evaluate(
+            `(function(){ return window.__VLM_MARKET_SELLER__ ? window.__VLM_MARKET_SELLER__.getShardInventory() : { ok: false }; })()`,
+            true,
+            5000
+          );
+          if (inv && inv.ok && !inv.restricted && !inv.frozen) {
+            invMap.set(c.acc.id, { ...c, inv });
+          }
+        } catch {}
+      }
+
+      let sold = 0;
+      let earnedNet = 0;
+      for (const ord of validOrders) {
+        let best = null;
+        for (const entry of invMap.values()) {
+          if (entry.rt.transferInProgress) continue;
+          const info = entry.inv.shards?.[ord.name];
+          if (!info) continue;
+          const packs = Array.isArray(info.packs) ? info.packs : [];
+          const packSum = packs.reduce((s, p) => s + (Number(p.count) || 0), 0);
+          const totalHave = (Number(info.loose) || 0) + packSum;
+          if (totalHave < ord.count) continue;
+          const hasExactPack = packs.some((p) => Number(p.count) === ord.count);
+          const score = (hasExactPack ? 1_000_000 : 0) + totalHave;
+          if (!best || score > best.score) best = { entry, score };
+        }
+        if (!best) continue;
+
+        const { entry } = best;
+        this._claimedMarketOrderIds.set(ord.id, Date.now() + 90_000);
+        entry.rt.transferInProgress = true;
+        try {
+          const ordJson = JSON.stringify({ id: ord.id, name: ord.name, count: ord.count, price: ord.price });
+          const fillRes = await entry.handle.evaluate(
+            `(async function(){ return window.__VLM_MARKET_SELLER__ ? await window.__VLM_MARKET_SELLER__.fillShardOrder(${ordJson}) : { ok: false, error: 'no_bridge' }; })()`,
+            true,
+            35000
+          );
+          if (fillRes && fillRes.ok) {
+            sold++;
+            const net = ord.price - Math.ceil(ord.price * 3 / 100);
+            earnedNet += net;
+            this._log(entry.acc.id, `💰 [Bán mảnh Chợ] ${entry.acc.charName || entry.acc.username} bán ${ord.count}× ${ord.name} cho ${ord.buyerName || 'người mua'} → +${net.toLocaleString('vi-VN')} KNB (sau phí 3%)`, 'success');
+            invMap.delete(entry.acc.id);
+          } else {
+            const errMsg = String(fillRes?.error || 'fill_failed');
+            this._log(entry.acc.id, `⚠️ [Bán mảnh Chợ] Không bán được đơn #${ord.id} (${ord.name} ×${ord.count}): ${errMsg}`, 'warn');
+          }
+        } catch (err) {
+          this._log(entry.acc.id, `⚠️ [Bán mảnh Chợ] Lỗi bán đơn #${ord.id}: ${err.message || err}`, 'warn');
+        } finally {
+          entry.rt.transferInProgress = false;
+        }
+      }
+      return { ok: true, sold, earnedNet, ordersFound: rawOrders.length, validOrders: validOrders.length };
+    } finally {
+      this._marketSellBusy = false;
+    }
+  }
+
   async shutdown() {
     if (this._tickTimer) clearInterval(this._tickTimer);
     if (this._snapshotTimer) clearInterval(this._snapshotTimer);
     if (this._memTimer) clearInterval(this._memTimer);
     if (this._bossStepDebounceTimer) clearTimeout(this._bossStepDebounceTimer);
+    if (this._marketSellTimer) clearInterval(this._marketSellTimer);
     if (this._vuotAiMonitorTimer) clearInterval(this._vuotAiMonitorTimer);
     this._tickTimer = null;
     this._snapshotTimer = null;
     this._memTimer = null;
     this._bossStepDebounceTimer = null;
+    this._marketSellTimer = null;
     this._vuotAiMonitorTimer = null;
     await this.stopAll();
   }

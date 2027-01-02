@@ -4458,13 +4458,18 @@ window.__VLM_EXTRAS__ = {
     }
   },
   openPhucDuyenChest: async function () {
-    if (!this.ready() || this.busy() || this.inHardCombat()) return { ok: false, reason: "busy" };
-    if (typeof l === "undefined" || !l || !l.town) return { ok: false, reason: "need_town" };
+    if (!this.ready() || this.busy() || this.inHardCombat()) return { ok: false, reason: "busy", opened: 0 };
+    if (typeof l === "undefined" || !l || !l.town) return { ok: false, reason: "need_town", opened: 0 };
     try {
-      const r = await localRewardAction("/api/reward-wallet/claim", { slot: m0, mode: "chest", count: 1 });
-      return { ok: Boolean(r && r.ok !== false) };
+      const q = typeof Q === "function" ? Q() : null;
+      const fd = Number(q && q.fd) || 0;
+      const fdCost = (typeof m1 === "number" && m1 > 0) ? m1 : 100;
+      const count = Math.floor(fd / fdCost);
+      if (count < 1) return { ok: false, reason: "insufficient_fd", opened: 0 };
+      const r = await localRewardAction("/api/reward-wallet/claim", { slot: m0, mode: "chest", count: count });
+      return { ok: Boolean(r && r.ok !== false), opened: count };
     } catch (err) {
-      return { ok: false, error: String(err && err.message ? err.message : err) };
+      return { ok: false, opened: 0, error: String(err && err.message ? err.message : err) };
     }
   },
   runMailMutation: async function (url, payload, includeStorage) {
@@ -5042,6 +5047,9 @@ window.__VLM_EXTRAS__ = {
     }
     if (typeof __vlmVuotAiMeta === "function" && __vlmVuotAiMeta().vaPreparing) {
       return { ok: true, skipped: true, reason: "va_preparing" };
+    }
+    if (window.__VLM_WORLD_BOSS__ && typeof window.__VLM_WORLD_BOSS__.getLocalState === "function" && window.__VLM_WORLD_BOSS__.getLocalState().inArena) {
+      return { ok: true, skipped: true, reason: "wb_arena" };
     }
     if ((typeof self.busy === "function" && self.busy()) || (window.localGameStorage && window.localGameStorage.frozen)) {
       return { ok: true, skipped: true, reason: "busy" };

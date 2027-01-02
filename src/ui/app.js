@@ -166,7 +166,7 @@ async function api(url, method = 'GET', body = null) {
   const res = await fetch(url, opts);
   const data = await res.json().catch(() => ({}));
   if (!res.ok || data.ok === false) {
-    throw new Error(data.error || `HTTP ${res.status}`);
+    throw new Error(data.error || data.message || data.reason || `HTTP ${res.status}`);
   }
   return data;
 }
@@ -899,11 +899,7 @@ function captureActiveTabIntoDraft() {
       }
       const fmEl = document.getElementById('aFarmMap');
       if (fmEl) {
-        if (fmEl.value === '__SMART__') {
-          ac.farmSmartMap = true;
-          ac.farmAutoByLevel = false;
-          ac.farmMap = '__SMART__';
-        } else if (fmEl.value === '__AUTO__') {
+        if (fmEl.value === '__AUTO__' || fmEl.value === '__SMART__') {
           ac.farmSmartMap = false;
           ac.farmAutoByLevel = true;
           ac.farmMap = '__AUTO__';
@@ -1132,14 +1128,12 @@ function renderAutoTab(body, acc) {
   const afterMode = ac.afterDailyMode === 'tower' || ac.thap ? 'TOWER' : 'FARM';
   const curZone = Number(ac.farmZone ?? 0) || 0;
   const curAlt = Number(ac.farmAlt ?? 0) || 0;
-  const isSmartMap = Boolean(ac.farmSmartMap) || ac.farmMap === '__SMART__';
-  const isAutoLv = !isSmartMap && (ac.farmAutoByLevel !== false || ac.farmMap === '__AUTO__');
+  const isAutoLv = ac.farmAutoByLevel !== false || ac.farmMap === '__AUTO__' || ac.farmMap === '__SMART__' || Boolean(ac.farmSmartMap);
   const mapOptsHtml = [
-    `<option value="__SMART__" ${isSmartMap ? 'selected' : ''}>🧠 Chọn map thông minh (nhảy sớm từ Lv.x7)</option>`,
     `<option value="__AUTO__" ${isAutoLv ? 'selected' : ''}>⚡ Tự đổi theo cấp (trong game)</option>`,
     ...DSTK_FARM_MAPS.map((m) => {
       const val = `${m.zone}:${m.alt}`;
-      const sel = (!isSmartMap && !isAutoLv && m.zone === curZone && m.alt === curAlt) ? 'selected' : '';
+      const sel = (!isAutoLv && m.zone === curZone && m.alt === curAlt) ? 'selected' : '';
       return `<option value="${val}" ${sel}>${esc(m.name)}</option>`;
     })
   ].join('');

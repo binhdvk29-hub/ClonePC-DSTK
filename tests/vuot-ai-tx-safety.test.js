@@ -8,10 +8,10 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 test('VA transaction safety guards are present in autopilot, patcher, and coordinator', () => {
   const tpl = fs.readFileSync(path.join(ROOT, 'src/inject/autopilot-template.js'), 'utf8');
-  assert.match(tpl, /if \(__vaBuff\?\.inVuotAi \|\| __vaBuff\?\.vaPreparing\) return;/);
-  assert.match(tpl, /if \(__vaEv\?\.inVuotAi \|\| __vaEv\?\.vaPreparing\) return;/);
-  assert.match(tpl, /if \(__vaRw\?\.inVuotAi \|\| __vaRw\?\.vaPreparing\) return;/);
-  assert.match(tpl, /if \(__vaMail\?\.inVuotAi \|\| __vaMail\?\.vaPreparing\) return;/);
+  assert.match(tpl, /if \(__vaBuff\?\.inVuotAi \|\| __vaBuff\?\.vaPreparing \|\| isBossHkBusyNow\(__vaBuff\)\) return;/);
+  assert.match(tpl, /if \(__vaEv\?\.inVuotAi \|\| __vaEv\?\.vaPreparing \|\| isBossHkBusyNow\(__vaEv\)\) return;/);
+  assert.match(tpl, /if \(__vaRw\?\.inVuotAi \|\| __vaRw\?\.vaPreparing \|\| isBossHkBusyNow\(__vaRw\)\) return;/);
+  assert.match(tpl, /if \(__vaMail\?\.inVuotAi \|\| __vaMail\?\.vaPreparing \|\| isBossHkBusyNow\(__vaMail\)\) return;/);
   assert.match(tpl, /live\.inVuotAi \|\| live\.vaPreparing \|\| live\.inWorldBossArena/);
   assert.match(tpl, /live\?\.inVuotAi \|\| live\?\.vaPreparing \|\| live\?\.inWorldBossArena/);
   assert.match(tpl, /!live\.inVuotAi && !live\.vaPreparing/);

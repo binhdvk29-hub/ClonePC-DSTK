@@ -1011,11 +1011,11 @@ test('leaveTown exits town cleanly and selectZone blocks map-start in town under
   assert.deepEqual({ ...actions.leaveTown() }, { ok: true, left: false, reason: 'not_in_town' });
   assert.equal(enCalls, 1);
 
-  // Verify autopilot-template.js runs town exit before isSmartMap / isAutoLevel / fixed map
+  // Verify autopilot-template.js runs town exit before isAutoLevel / fixed map
   const apSrc = fs.readFileSync(path.join(process.cwd(), 'src/inject/autopilot-template.js'), 'utf8');
   const townIdx = apSrc.indexOf('const inTownNow = Boolean(live?.town');
-  const smartIdx = apSrc.indexOf('const isSmartMap = Boolean(ap.farmSmartMap)');
-  assert.ok(townIdx > 0 && smartIdx > townIdx, 'autopilot must handle inTownNow before isSmartMap/isAutoLevel/fixed map');
+  const autoLvIdx = apSrc.indexOf('const isAutoLevel = Boolean(');
+  assert.ok(townIdx > 0 && autoLvIdx > townIdx, 'autopilot must handle inTownNow before isAutoLevel/fixed map');
   assert.ok(apSrc.includes('actions.leaveTown()'), 'autopilot must call actions.leaveTown()');
   assert.ok(apSrc.includes("document.getElementById('bBack')"), 'autopilot must fallback to #bBack');
 });

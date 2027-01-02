@@ -644,12 +644,15 @@ export function normalizeAccount(raw = {}, existing = null) {
     mergedAuto.doQuestHelper = false;
     mergedAuto.dt = false;
   }
-  mergedAuto.farmSmartMap = Boolean(mergedAuto.farmSmartMap || mergedAuto.farmMap === '__SMART__');
-  if (mergedAuto.farmSmartMap) {
-    mergedAuto.farmAutoByLevel = false;
-    mergedAuto.farmMap = '__SMART__';
+  const wasSmartMap = Boolean(mergedAuto.farmSmartMap || mergedAuto.farmMap === '__SMART__');
+  mergedAuto.farmSmartMap = false;
+  mergedAuto.farmBenchmark = false;
+  if (wasSmartMap) {
+    mergedAuto.farmAutoByLevel = true;
+    mergedAuto.farmMap = '__AUTO__';
+  } else if (mergedAuto.farmAutoByLevel === undefined) {
+    mergedAuto.farmAutoByLevel = true;
   }
-  mergedAuto.farmBenchmark = Boolean(mergedAuto.farmBenchmark);
   mergedAuto.towerAntiStuck = mergedAuto.towerAntiStuck !== false;
   mergedAuto.towerStuckCooldownMin = Math.max(2, Math.min(180, Math.floor(Number(mergedAuto.towerStuckCooldownMin) || 10)));
   mergedAuto.towerDailyLimit = mergedAuto.towerDailyLimit === undefined

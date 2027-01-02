@@ -1228,7 +1228,7 @@ test('Coordinator._handlePageBridge persists telemetry level via ConfigStore.upd
   }
 });
 
-test('Smart Farm Map (__SMART__): ConfigStore normalization, UI option, and computeSmartFarmZone boundaries', () => {
+test('Smart Farm Map (__SMART__) migrates cleanly to in-game auto-level (__AUTO__) and is removed from UI', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dstk-smart-map-'));
   try {
     const store = new ConfigStore(tmpDir);
@@ -1237,26 +1237,15 @@ test('Smart Farm Map (__SMART__): ConfigStore normalization, UI option, and comp
       username: 'u_smart',
       password: '123',
       role: 'CLONE',
-      autoConfig: { farmMap: '__SMART__', farmAutoByLevel: true }
+      autoConfig: { farmMap: '__SMART__', farmAutoByLevel: false }
     });
-    assert.equal(acc.autoConfig.farmSmartMap, true);
-    assert.equal(acc.autoConfig.farmAutoByLevel, false);
-    assert.equal(acc.autoConfig.farmMap, '__SMART__');
+    assert.equal(acc.autoConfig.farmSmartMap, false);
+    assert.equal(acc.autoConfig.farmAutoByLevel, true);
+    assert.equal(acc.autoConfig.farmMap, '__AUTO__');
 
     const uiJs = fs.readFileSync(path.join(process.cwd(), 'src', 'ui', 'app.js'), 'utf8');
-    assert.ok(uiJs.includes('value="__SMART__"') && uiJs.includes('Chọn map thông minh'));
-
-    const tplJs = fs.readFileSync(path.join(process.cwd(), 'src', 'inject', 'autopilot-template.js'), 'utf8');
-    const match = tplJs.match(/function computeSmartFarmZone\(lvl\)\s*\{[\s\S]*?\}/);
-    assert.ok(match, 'computeSmartFarmZone helper must exist in autopilot-template.js');
-    const computeSmartFarmZone = new Function(`return (${match[0]});`)();
-    const cases = [
-      [1, 0], [6, 0], [7, 1], [16, 1], [17, 2],
-      [27, 3], [107, 11], [117, 12], [187, 19], [195, 19]
-    ];
-    for (const [lvl, expectedZone] of cases) {
-      assert.equal(computeSmartFarmZone(lvl), expectedZone, `Lv.${lvl} should map to zone ${expectedZone}`);
-    }
+    assert.ok(!uiJs.includes('value="__SMART__"'), 'UI must no longer offer __SMART__');
+    assert.ok(uiJs.includes('value="__AUTO__"'), 'UI must offer __AUTO__');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

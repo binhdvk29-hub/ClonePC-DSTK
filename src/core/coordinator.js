@@ -1012,6 +1012,8 @@ export class Coordinator extends EventEmitter {
       lastError: ''
     };
     this._vuotAiMonitorTimer = null;
+    this._vaLastAutoRejoinAt = new Map();
+    this._vaLastActiveRecoverAt = new Map();
     this._vuotAiJoinErrors = new Map();
     this._towerSlowCooldownUntil = new Map();
     this._lastPhaseBanner = '';
@@ -2546,10 +2548,27 @@ export class Coordinator extends EventEmitter {
     }, 300);
   }
 
+  _isBossHkActiveNow(settings = null) {
+    const cfg = settings || this.store.getSettings();
+    const activeAdHocBoss = this._adHocBossWindow && Date.now() < (Number(this._adHocBossWindow.endsAt) || 0)
+      ? this._adHocBossWindow
+      : null;
+    if (activeAdHocBoss && Date.now() >= (Number(activeAdHocBoss.startsAt) || 0) - 3 * 60_000) return true;
+    if (cfg.bossHkSchedulerEnabled !== false &&
+      getBossHkWindow(Date.now(), { prepMinutes: cfg.bossHkPrepMinutes || 3, durationMinutes: BOSS_HK_DURATION_MIN, adHocWindow: activeAdHocBoss }).active) {
+      return true;
+    }
+    if (this.workers) {
+      for (const rt of this.workers.values()) {
+        if (rt?.telemetry?.inWorldBossArena) return true;
+      }
+    }
+    return false;
+  }
+
   _isProtectedBattle(rt, settings = null) {
     const cfg = settings || this.store.getSettings();
-    const activeBossWin = cfg.bossHkSchedulerEnabled !== false &&
-      getBossHkWindow(Date.now(), { prepMinutes: cfg.bossHkPrepMinutes || 3, durationMinutes: BOSS_HK_DURATION_MIN }).active;
+    const activeBossWin = this._isBossHkActiveNow(cfg);
     return Boolean(
       rt?.telemetry?.inVuotAi ||
       rt?.telemetry?.vaPreparing ||
@@ -2646,6 +2665,15 @@ export class Coordinator extends EventEmitter {
           rt.lastTelemetryAt = Date.now();
           rt.lastAutoPushAt = Date.now();
           this._log(accountId, `Đã nạp lõi AutoPilot (${SCRIPT_VER})`);
+          if (this._adHocBossWindow && Date.now() < (Number(this._adHocBossWindow.endsAt) || 0)) {
+            rt.page.evaluate(`window.__VLM_ADHOC_BOSS__=${JSON.stringify(this._adHocBossWindow)};`, false, 4000).catch(() => {});
+          }
+          if (this.vuotAiState?.running && (this.vuotAiState.memberIds || []).includes(accountId)) {
+            const vaCfg = this._getVuotAiConfig();
+            this._syncVuotAiCfg(rt, vaCfg, accountId)
+              .then(() => this._evalVuotAi(accountId, 'window.__VLM_VUOT_AI__ && (window.__VLM_VUOT_AI__.leaveInstances(), window.__VLM_VUOT_AI__.refreshNative())'))
+              .catch(() => {});
+          }
         } else if (Date.now() - rt.lastAutoPushAt > 45000) {
           await rt.page.evaluate(`window.__VLM_TOWN_CHORES_POLICY__=${JSON.stringify(this._buildTownChoresPolicy(acc))};`, false, 5000).catch(() => {});
           await rt.page.evaluate(buildPushAutoConfigScript({
@@ -2734,11 +2762,13 @@ export class Coordinator extends EventEmitter {
             if (loadAct) rt.lastLoadingAction = loadAct;
           }
           const loadBackoffs = [105_000, 180_000, 300_000];
-          const loadWaitMs = loadBackoffs[Math.min(2, rt.loadingReloadStreak || 0)] + (Number(rt.tabIndex) || 0) * 5_000;
+          const loadWaitMs = this._isProtectedBattle(rt)
+            ? 20_000
+            : (loadBackoffs[Math.min(2, rt.loadingReloadStreak || 0)] + (Number(rt.tabIndex) || 0) * 5_000);
+          const loadCooldownMs = this._isProtectedBattle(rt) ? 25_000 : 90_000;
           if (
-            !this._isProtectedBattle(rt) &&
             Date.now() - rt.loadingSince >= loadWaitMs &&
-            Date.now() - (rt.lastStuckReloadAt || 0) >= 90_000
+            Date.now() - (rt.lastStuckReloadAt || 0) >= loadCooldownMs
           ) {
             rt.lastStuckReloadAt = Date.now();
             rt.loadingSince = Date.now();
@@ -2755,10 +2785,11 @@ export class Coordinator extends EventEmitter {
           const isRateOrRestart = /429|quá nhanh|quá nhiều|serverRestartNotice|khởi động lại/i.test(retryMsg);
           const retryBaseMs = isRateOrRestart ? 90_000 : 45_000;
           const retryMult = [1, 2, 4][Math.min(2, rt.retryingReloadStreak || 0)];
-          const retryWaitMs = Math.min(300_000, retryBaseMs * retryMult) + (Number(rt.tabIndex) || 0) * 4_000;
-          const retryCooldownMs = isRateOrRestart ? 90_000 : 45_000;
+          const retryWaitMs = this._isProtectedBattle(rt)
+            ? (isRateOrRestart ? 30_000 : 12_000)
+            : (Math.min(300_000, retryBaseMs * retryMult) + (Number(rt.tabIndex) || 0) * 4_000);
+          const retryCooldownMs = this._isProtectedBattle(rt) ? 25_000 : (isRateOrRestart ? 90_000 : 45_000);
           if (
-            !this._isProtectedBattle(rt) &&
             Date.now() - rt.retryingSince >= retryWaitMs &&
             Date.now() - (rt.lastStuckReloadAt || 0) >= retryCooldownMs
           ) {
@@ -3157,11 +3188,15 @@ export class Coordinator extends EventEmitter {
 
   _buildTownChoresPolicy(acc) {
     const isMain = acc?.role === 'MAIN';
-    const skipCats = isMain ? [] : (Array.isArray(acc?.transferConfig?.categories) ? acc.transferConfig.categories.map((c) => String(c || '').toLowerCase()) : []);
+    const transferEnabled = Boolean(acc?.transferConfig?.enabled);
+    const skipCats = (isMain || !transferEnabled)
+      ? []
+      : (Array.isArray(acc?.transferConfig?.categories) ? acc.transferConfig.categories.map((c) => String(c || '').toLowerCase()) : []);
+    const settings = this.store.getSettings();
     return {
       isMain,
       allowUnpackHkmp: true,
-      allowOpenHorseChests: Boolean(this.store.getSettings().horseAutoOpenChests),
+      allowOpenHorseChests: Boolean(settings.horseAutoOpenChests || settings.horseShareEnabled),
       skipCats
     };
   }
@@ -4578,11 +4613,11 @@ export class Coordinator extends EventEmitter {
 
   async _maybeRunGoldRebalance() {
     if (this._goldRebalanceBusy || this._interAccountTransferBusy) return;
-    if (this.vuotAiState?.running || this.vuotAiState?.preparing) {
+    const settings = this.store.getSettings();
+    if (this.vuotAiState?.running || this.vuotAiState?.preparing || this._isBossHkActiveNow(settings)) {
       this._lastGoldRebalanceAt = Date.now() + 120_000;
       return;
     }
-    const settings = this.store.getSettings();
     if (!settings.goldRebalanceEnabled) return;
     const now = Date.now();
     if (now < (this._lastGoldRebalanceAt || 0)) return;
@@ -4702,12 +4737,12 @@ export class Coordinator extends EventEmitter {
   }
 
   async _maybeRunGoldSetShare({ manual = false } = {}) {
-    if (this._goldSetShareBusy || this._interAccountTransferBusy) return { ok: false, sent: 0, exchanged: 0, kim: 0, reason: 'busy' };
+    if (this._goldSetShareBusy || this._interAccountTransferBusy) return { ok: false, sent: 0, exchanged: 0, kim: 0, reason: 'busy', error: '⏳ Đang có tác vụ luân chuyển khác đang chạy, vui lòng thử lại sau vài giây.' };
     const settings = this.store.getSettings();
     if (!manual && !settings.goldSetShareEnabled) return { ok: true, sent: 0, exchanged: 0, kim: 0, reason: 'disabled' };
-    if (!manual && (this.vuotAiState?.running || this.vuotAiState?.preparing)) {
+    if (!manual && (this.vuotAiState?.running || this.vuotAiState?.preparing || this._isBossHkActiveNow(settings))) {
       this._lastGoldSetShareAt = Date.now() + 120_000;
-      return { ok: true, sent: 0, exchanged: 0, kim: 0, reason: 'va_active' };
+      return { ok: true, sent: 0, exchanged: 0, kim: 0, reason: 'va_or_boss_active' };
     }
     const now = Date.now();
     if (!manual && now < (this._lastGoldSetShareAt || 0)) return { ok: true, sent: 0, exchanged: 0, kim: 0, reason: 'cooldown' };
@@ -4878,12 +4913,12 @@ export class Coordinator extends EventEmitter {
   }
 
   async _maybeRunHorseShare({ manual = false } = {}) {
-    if (this._horseShareBusy || this._interAccountTransferBusy) return { ok: false, sent: 0, opened: 0, sold: 0, reason: 'busy' };
+    if (this._horseShareBusy || this._interAccountTransferBusy) return { ok: false, sent: 0, opened: 0, sold: 0, reason: 'busy', error: '⏳ Đang có tác vụ luân chuyển khác đang chạy, vui lòng thử lại sau vài giây.' };
     const settings = this.store.getSettings();
     if (!manual && !settings.horseShareEnabled) return { ok: true, sent: 0, opened: 0, sold: 0, reason: 'disabled' };
-    if (!manual && (this.vuotAiState?.running || this.vuotAiState?.preparing)) {
+    if (!manual && (this.vuotAiState?.running || this.vuotAiState?.preparing || this._isBossHkActiveNow(settings))) {
       this._lastHorseShareAt = Date.now() + 120_000;
-      return { ok: true, sent: 0, opened: 0, sold: 0, reason: 'va_active' };
+      return { ok: true, sent: 0, opened: 0, sold: 0, reason: 'va_or_boss_active' };
     }
     const now = Date.now();
     if (!manual && now < (this._lastHorseShareAt || 0)) return { ok: true, sent: 0, opened: 0, sold: 0, reason: 'cooldown' };
@@ -6236,6 +6271,7 @@ export class Coordinator extends EventEmitter {
     let sawLobby = this.vuotAiState.phase === 'lobby';
     let sawActive = this.vuotAiState.phase === 'active';
     let peakStage = 0;
+    let consecutiveIdle = 0;
     const startedAt = this.vuotAiState.startedAt || Date.now();
     this._vuotAiMonitorTimer = setInterval(async () => {
       try {
@@ -6245,14 +6281,49 @@ export class Coordinator extends EventEmitter {
           return;
         }
         const st = await this.refreshVuotAiState();
+        const anyTelInVa = (st.memberIds || this.vuotAiState.memberIds || []).some((id) => Boolean(this.workers.get(id)?.telemetry?.inVuotAi));
         if (st.phase === 'lobby') {
           sawLobby = true;
-        } else if (st.phase === 'active') {
+          consecutiveIdle = 0;
+          const codeNow = st.code || this.vuotAiState.code || '';
+          if (codeNow) {
+            const nowRejoin = Date.now();
+            const payNow = Boolean(this.vuotAiState.pay);
+            for (const id of (st.memberIds || this.vuotAiState.memberIds || [])) {
+              const rt = this.workers.get(id);
+              if (!rt || rt.status !== 'RUNNING') continue;
+              const sn = st.snapshots?.[id];
+              if (this._isMemberInRoom(sn, codeNow)) continue;
+              const lastAt = this._vaLastAutoRejoinAt.get(id) || 0;
+              if (nowRejoin - lastAt < 12_000) continue;
+              this._vaLastAutoRejoinAt.set(id, nowRejoin);
+              this._log(id, `🔁 Tự gọi lại vào phòng VA #${codeNow} sau khi phục hồi kết nối...`, 'info');
+              this._evalVuotAi(id, `window.__VLM_VUOT_AI__ && window.__VLM_VUOT_AI__.joinRoom(${JSON.stringify(codeNow)}, ${payNow})`).catch(() => {});
+            }
+          }
+        } else if (st.phase === 'active' || anyTelInVa) {
           sawActive = true;
+          consecutiveIdle = 0;
           peakStage = Math.max(peakStage, Number(st.stage) || 0);
+          const nowRec = Date.now();
+          for (const id of (st.memberIds || this.vuotAiState.memberIds || [])) {
+            const rt = this.workers.get(id);
+            if (!rt || rt.status !== 'RUNNING') continue;
+            const sn = st.snapshots?.[id];
+            if (!sn || !sn.ok || sn.inVuotAi || sn.isDead) continue;
+            if (!sn.serverInRoom && !sn.roomJoined) continue;
+            const lastRec = this._vaLastActiveRecoverAt.get(id) || 0;
+            if (nowRec - lastRec < 10_000) continue;
+            this._vaLastActiveRecoverAt.set(id, nowRec);
+            const acc = this.store.getAccount(id);
+            this._log(id, `🔁 [VA Active] Kéo lại ${acc?.charName || acc?.username || id} vào trận Vượt Ải sau khi tải lại...`, 'info');
+            this._evalVuotAi(id, 'window.__VLM_VUOT_AI__ && (window.__VLM_VUOT_AI__.leaveInstances(), window.__VLM_VUOT_AI__.refreshNative())').catch(() => {});
+          }
+        } else {
+          consecutiveIdle++;
         }
         // Phòng chờ tự giải tán (quá 3p) hoặc rời phòng ngoài App trước khi bắt đầu -> không ghi nhận lượt thua giả.
-        if (!sawActive && sawLobby && st.phase === 'idle') {
+        if (!sawActive && sawLobby && st.phase === 'idle' && !anyTelInVa && consecutiveIdle >= 4) {
           clearInterval(this._vuotAiMonitorTimer);
           this._vuotAiMonitorTimer = null;
           for (const id of (this.vuotAiState.memberIds || [])) {
@@ -6273,7 +6344,7 @@ export class Coordinator extends EventEmitter {
           return;
         }
         const elapsedMs = Date.now() - startedAt;
-        if ((sawActive && st.phase === 'idle') || elapsedMs > 18 * 60_000) {
+        if ((sawActive && st.phase === 'idle' && !anyTelInVa && consecutiveIdle >= 4) || elapsedMs > 18 * 60_000) {
           clearInterval(this._vuotAiMonitorTimer);
           this._vuotAiMonitorTimer = null;
           await this._finishVuotAiRun(peakStage);
@@ -6996,6 +7067,9 @@ export class Coordinator extends EventEmitter {
     }
     const allAccounts = this.store.listAccounts();
     const settings = this.store.getSettings();
+    if (!manual && (this.vuotAiState?.running || this.vuotAiState?.preparing || this._isBossHkActiveNow(settings))) {
+      return { ok: true, sold: 0, skipped: 'va_or_boss_active', message: '⏳ Đang trong Vượt Ải / Boss HK — tạm hoãn tự bán mảnh Chợ.' };
+    }
     const minPrice = Math.max(1, Number(settings.marketSellShardMinPrice) || 2000);
     const excludeGrps = Array.isArray(settings.marketSellShardExcludeGrps) ? settings.marketSellShardExcludeGrps : [];
 

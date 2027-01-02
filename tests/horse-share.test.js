@@ -243,7 +243,7 @@ test('horse system tx safety guards and allowOpenHorseChests policy are enforced
   assert.match(gp, /policy\.allowOpenHorseChests !== false/);
 
   const coord = fs.readFileSync(path.resolve('src/core/coordinator.js'), 'utf8');
-  assert.match(coord, /allowOpenHorseChests: Boolean\(this\.store\.getSettings\(\)\.horseAutoOpenChests\)/);
+  assert.match(coord, /allowOpenHorseChests: Boolean\(settings\.horseAutoOpenChests \|\| settings\.horseShareEnabled\)/);
   const start = coord.indexOf('async _maybeRunHorseShare(');
   const end = coord.indexOf('async _collectHkmpShardSnapshots(', start);
   const body = coord.slice(start, end);

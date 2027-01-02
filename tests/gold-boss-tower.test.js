@@ -147,7 +147,7 @@ test('afterDailyMode and thap stay synchronized in store, shift-scheduler, and a
   assert.match(tpl, /const forceGbMapFix = Boolean\(ap\.doFieldGoldBoss !== false && live\?\.goldBoss\?\.wait === 'map'\);/);
   assert.match(tpl, /setAction\(`Đang Luyện công \(\$\{mapLabel\}\)\$\{cdSuffix\}`\)/);
   assert.match(tpl, /Chờ vào Tháp \(\$\{etRes\.reason \|\| 'busy'\}\)/);
-  assert.match(tpl, /if \(szRes && szRes\.ok === false\)/);
+  assert.match(tpl, /actions\.setAutoMap\(true\)/);
   const directExtraBlock = tpl.slice(tpl.indexOf('const canDirectExtra ='), tpl.indexOf('const canDirectExtra =') + 260);
   assert.ok(!directExtraBlock.includes('!overlayBusy'), 'canDirectExtra must not be blocked by #modal overlayBusy');
 });

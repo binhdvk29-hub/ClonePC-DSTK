@@ -5129,7 +5129,6 @@ window.__VLM_REWARDS__ = {
       if (typeof localRewardPending === "function" && localRewardPending()) return { ok: false, reason: "pending" };
       if (typeof localEquipmentJobs !== "undefined" && localEquipmentJobs && localEquipmentJobs.size > 0) return { ok: false, reason: "equip_busy" };
       if (window.localGameStorage && window.localGameStorage.frozen) return { ok: false, reason: "frozen" };
-      if (window.localGameStorage && window.localGameStorage.pending) return { ok: false, reason: "storage_pending" };
       if (typeof localTownOnlyEnabled === "function" && localTownOnlyEnabled() && typeof localTownReady === "function" && !localTownReady()) return { ok: false, reason: "need_town" };
       if (typeof localRewardAction === "function") {
         localRewardAction.lastError = "";

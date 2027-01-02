@@ -5941,14 +5941,11 @@ var __vlmRestoreScrolls = function (saved) {
 `;
   const marketSellerHookScript = `
 (function(){
-  if (typeof marketBoard !== "undefined" && marketBoard && typeof marketBoard.link === "function" && !window.__VLM_MKT_LINK_HOOKED__) {
-    window.__VLM_MKT_LINK_HOOKED__ = true;
+  var __emitMarketOrderIds = (function(){
     var __seenOrderIds = new Set();
-    var __origMktLink = marketBoard.link;
-    marketBoard.link = function (html) {
-      var res = __origMktLink.apply(this, arguments);
+    return function (text) {
       try {
-        var str = String(html || "");
+        var str = String(text || "");
         var re = /\\(tin mua #(\\d{1,15})\\)/g;
         var m;
         while ((m = re.exec(str)) !== null) {
@@ -5964,6 +5961,31 @@ var __vlmRestoreScrolls = function (saved) {
             } else if (window.AndroidBridge && typeof window.AndroidBridge.postMessage === "function") {
               window.AndroidBridge.postMessage(JSON.stringify({ type: "marketOrderAlert", orderId: oid }));
             }
+          }
+        }
+      } catch (_) {}
+    };
+  })();
+  if (typeof marketBoard !== "undefined" && marketBoard && typeof marketBoard.link === "function" && !window.__VLM_MKT_LINK_HOOKED__) {
+    window.__VLM_MKT_LINK_HOOKED__ = true;
+    var __origMktLink = marketBoard.link;
+    marketBoard.link = function (html) {
+      var res = __origMktLink.apply(this, arguments);
+      __emitMarketOrderIds(html);
+      return res;
+    };
+  }
+  if (typeof localChatRequest === "function" && !window.__VLM_MKT_CHAT_HOOKED__) {
+    window.__VLM_MKT_CHAT_HOOKED__ = true;
+    var __origChatReqMkt = localChatRequest;
+    localChatRequest = async function (url) {
+      var res = await __origChatReqMkt.apply(this, arguments);
+      try {
+        if (typeof url === "string" && /^\\/api\\/chat(\\?|$)/.test(url) && res && Array.isArray(res.messages)) {
+          for (var i = 0; i < res.messages.length; i++) {
+            var msg = res.messages[i];
+            if (!msg) continue;
+            __emitMarketOrderIds(msg.text || msg.msg || msg.content || "");
           }
         }
       } catch (_) {}

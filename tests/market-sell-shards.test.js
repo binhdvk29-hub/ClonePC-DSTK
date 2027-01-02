@@ -47,9 +47,10 @@ test('filterAndSortMarketShardOrders enforces minPrice, excludeGrps, unknown grp
   assert.deepEqual(res.map((x) => x.id), [106, 105]);
 });
 
-test('game-patcher injects __VLM_MARKET_SELLER__ and marketOrderAlert link hook', () => {
-  const patched = patchGameScriptSource('(function(){ var marketBoard = { link: function(h){ return h; } }; })();');
+test('game-patcher injects __VLM_MARKET_SELLER__ and marketOrderAlert link + chat hooks', () => {
+  const patched = patchGameScriptSource('(function(){ var marketBoard = { link: function(h){ return h; } }; var localChatRequest = async function(){ return {}; }; })();');
   assert.ok(patched.includes('window.__VLM_MARKET_SELLER__'));
   assert.ok(patched.includes('marketOrderAlert'));
+  assert.ok(patched.includes('__VLM_MKT_CHAT_HOOKED__'));
   assert.ok(patched.includes('/api/market/orders/'));
 });

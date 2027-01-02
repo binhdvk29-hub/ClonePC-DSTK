@@ -986,6 +986,8 @@ export class Coordinator extends EventEmitter {
     this._marketSellTimer = null;
     this._marketSellBusy = false;
     this._claimedMarketOrderIds = new Map();
+    this._marketInvCache = new Map();
+    this._marketPollCursor = 0;
     this.vuotAiState = {
       running: false,
       preparing: false,
@@ -3346,7 +3348,7 @@ export class Coordinator extends EventEmitter {
     if (!this._marketSellTimer) {
       this._marketSellTimer = setInterval(() => {
         this.runMarketShardSellScan().catch(() => {});
-      }, 22_000);
+      }, 5_000);
     }
   }
 
@@ -6972,8 +6974,26 @@ export class Coordinator extends EventEmitter {
     this.startVuotAiRun({ pay: false }).catch(() => {});
   }
 
+  async setMarketSellShardsForAccounts(enabled, accountIds = null) {
+    const flag = Boolean(enabled);
+    const idSet = Array.isArray(accountIds) && accountIds.length > 0 ? new Set(accountIds.map(String)) : null;
+    let updated = 0;
+    for (const acc of this.store.listAccounts()) {
+      if (idSet && !idSet.has(acc.id)) continue;
+      if (Boolean(acc.autoConfig?.autoSellMarketShards) !== flag) {
+        this.store.updateAccount(acc.id, { autoConfig: { autoSellMarketShards: flag } });
+        this.pushAutoConfigToRunning(acc.id).catch(() => {});
+        updated++;
+      }
+    }
+    this._emitState();
+    return { ok: true, enabled: flag, updated };
+  }
+
   async runMarketShardSellScan({ orderId = null, manual = false } = {}) {
-    if (this._marketSellBusy) return { ok: true, sold: 0, skipped: 'busy' };
+    if (this._marketSellBusy) {
+      return { ok: true, sold: 0, skipped: 'busy', message: '⏳ Đang có lượt quét Chợ khác đang chạy, vui lòng chờ vài giây...' };
+    }
     const allAccounts = this.store.listAccounts();
     const settings = this.store.getSettings();
     const minPrice = Math.max(1, Number(settings.marketSellShardMinPrice) || 2000);
@@ -6989,7 +7009,11 @@ export class Coordinator extends EventEmitter {
       candidates.push({ acc, rt, handle });
     }
     if (candidates.length === 0) {
-      return { ok: true, sold: 0, ordersFound: 0, reason: manual ? 'no_enabled_accounts' : 'none' };
+      const enabledInDb = allAccounts.filter((a) => a && a.enabled && a.autoConfig?.autoSellMarketShards).length;
+      const msg = enabledInDb === 0
+        ? '⚠️ Bạn chưa tích bật tự bán mảnh cho tài khoản nào. Hãy tích chọn ít nhất 1 tài khoản ở trên (hoặc bấm "Bật tất cả").'
+        : '⏳ Các tài khoản đã bật tự bán hiện chưa vào game hoặc đang bận Vượt Ải / Boss HK.';
+      return { ok: true, sold: 0, ordersFound: 0, reason: enabledInDb === 0 ? 'no_enabled_accounts' : 'no_online_accounts', message: msg };
     }
 
     this._marketSellBusy = true;
@@ -7000,7 +7024,10 @@ export class Coordinator extends EventEmitter {
       }
 
       let rawOrders = [];
-      for (const { handle } of candidates) {
+      let fetchOk = false;
+      const startIdx = (this._marketPollCursor++) % candidates.length;
+      for (let off = 0; off < candidates.length; off++) {
+        const { handle } = candidates[(startIdx + off) % candidates.length];
         try {
           const r = await handle.evaluate(
             `(async function(){ return window.__VLM_MARKET_SELLER__ ? await window.__VLM_MARKET_SELLER__.fetchShardOrders(${orderId ? Number(orderId) : 'null'}) : { ok: false, orders: [] }; })()`,
@@ -7009,9 +7036,13 @@ export class Coordinator extends EventEmitter {
           );
           if (r && r.ok && Array.isArray(r.orders)) {
             rawOrders = r.orders;
+            fetchOk = true;
             break;
           }
         } catch {}
+      }
+      if (!fetchOk) {
+        return { ok: false, sold: 0, ordersFound: 0, message: '⚠️ Không kết nối được bảng Chợ trong game, thử lại sau vài giây.' };
       }
 
       const validOrders = filterAndSortMarketShardOrders(rawOrders, {
@@ -7021,26 +7052,38 @@ export class Coordinator extends EventEmitter {
         now
       });
       if (validOrders.length === 0) {
-        if (manual) this._log(null, `🛒 [Bán mảnh Chợ] Quét ${rawOrders.length} đơn — không có đơn nào đạt ≥ ${minPrice.toLocaleString('vi-VN')} KNB/mảnh & ngoài danh sách ngoại trừ.`, 'info');
-        return { ok: true, sold: 0, ordersFound: rawOrders.length, validOrders: 0 };
+        const msg = rawOrders.length === 0
+          ? '🛒 Trên Chợ hiện chưa có tin cần mua mảnh HKMP nào.'
+          : `🛒 Đã quét ${rawOrders.length} tin cần mua mảnh, nhưng chưa có tin nào đạt ≥ ${minPrice.toLocaleString('vi-VN')} KNB/mảnh và ngoài danh sách ngoại trừ.`;
+        if (manual) this._log(null, msg, 'info');
+        return { ok: true, sold: 0, ordersFound: rawOrders.length, validOrders: 0, message: msg };
       }
 
       const invMap = new Map();
       for (const c of candidates) {
+        const cached = !manual ? this._marketInvCache.get(c.acc.id) : null;
+        if (cached && (now - cached.at) < 25_000 && cached.inv && !cached.inv.restricted && !cached.inv.frozen) {
+          invMap.set(c.acc.id, { ...c, inv: cached.inv });
+          continue;
+        }
         try {
           const inv = await c.handle.evaluate(
             `(function(){ return window.__VLM_MARKET_SELLER__ ? window.__VLM_MARKET_SELLER__.getShardInventory() : { ok: false }; })()`,
             true,
             5000
           );
-          if (inv && inv.ok && !inv.restricted && !inv.frozen) {
-            invMap.set(c.acc.id, { ...c, inv });
+          if (inv && inv.ok) {
+            this._marketInvCache.set(c.acc.id, { inv, at: Date.now() });
+            if (!inv.restricted && !inv.frozen) {
+              invMap.set(c.acc.id, { ...c, inv });
+            }
           }
         } catch {}
       }
 
       let sold = 0;
       let earnedNet = 0;
+      let lastErrMsg = '';
       for (const ord of validOrders) {
         let best = null;
         for (const entry of invMap.values()) {
@@ -7059,6 +7102,7 @@ export class Coordinator extends EventEmitter {
 
         const { entry } = best;
         this._claimedMarketOrderIds.set(ord.id, Date.now() + 90_000);
+        this._marketInvCache.delete(entry.acc.id);
         entry.rt.transferInProgress = true;
         try {
           const ordJson = JSON.stringify({ id: ord.id, name: ord.name, count: ord.count, price: ord.price });
@@ -7074,16 +7118,22 @@ export class Coordinator extends EventEmitter {
             this._log(entry.acc.id, `💰 [Bán mảnh Chợ] ${entry.acc.charName || entry.acc.username} bán ${ord.count}× ${ord.name} cho ${ord.buyerName || 'người mua'} → +${net.toLocaleString('vi-VN')} KNB (sau phí 3%)`, 'success');
             invMap.delete(entry.acc.id);
           } else {
-            const errMsg = String(fillRes?.error || 'fill_failed');
-            this._log(entry.acc.id, `⚠️ [Bán mảnh Chợ] Không bán được đơn #${ord.id} (${ord.name} ×${ord.count}): ${errMsg}`, 'warn');
+            lastErrMsg = String(fillRes?.error || 'fill_failed');
+            this._log(entry.acc.id, `⚠️ [Bán mảnh Chợ] Không bán được đơn #${ord.id} (${ord.name} ×${ord.count}): ${lastErrMsg}`, 'warn');
           }
         } catch (err) {
-          this._log(entry.acc.id, `⚠️ [Bán mảnh Chợ] Lỗi bán đơn #${ord.id}: ${err.message || err}`, 'warn');
+          lastErrMsg = String(err.message || err);
+          this._log(entry.acc.id, `⚠️ [Bán mảnh Chợ] Lỗi bán đơn #${ord.id}: ${lastErrMsg}`, 'warn');
         } finally {
           entry.rt.transferInProgress = false;
         }
       }
-      return { ok: true, sold, earnedNet, ordersFound: rawOrders.length, validOrders: validOrders.length };
+      const msg = sold > 0
+        ? `💰 Đã bán thành công ${sold} đơn mảnh HKMP (+${earnedNet.toLocaleString('vi-VN')} KNB sau phí 3%, đã gửi vào Thư).`
+        : (lastErrMsg
+          ? `⚠️ Có ${validOrders.length} đơn đạt điều kiện nhưng giao dịch chưa thành công (${lastErrMsg}).`
+          : `🛒 Quét ${rawOrders.length} đơn (${validOrders.length} đơn đạt giá/ngoại trừ) — các acc đang bật chưa có đủ mảnh khớp đơn.`);
+      return { ok: true, sold, earnedNet, ordersFound: rawOrders.length, validOrders: validOrders.length, message: msg };
     } finally {
       this._marketSellBusy = false;
     }

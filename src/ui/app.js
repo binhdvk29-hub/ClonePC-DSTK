@@ -1413,6 +1413,17 @@ function renderMailTab(body, acc) {
           <span class="note" style="margin:0">KNB (chỉ bán đơn có KNB/mảnh ≥ mức này)</span>
           <button type="button" class="sm" id="btnScanSellMarketShards">💰 Quét &amp; Bán ngay</button>
         </div>
+        <div style="margin:6px 0 4px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          <span style="font-weight:600;font-size:12px;">Bật/tắt tự bán cho từng acc:</span>
+          <button type="button" class="sm" id="btnMktAccAll">Bật tất cả</button>
+          <button type="button" class="sm" id="btnMktAccNone">Tắt tất cả</button>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px;padding:4px 6px;border:1px solid #e2e8f0;border-radius:4px;background:#f8fafc;">
+          ${(state.accounts || []).map((a) => `
+            <label class="ck" style="margin:0;font-size:12px;"><input type="checkbox" class="mktAccEnable" value="${esc(a.id)}" ${a.autoConfig?.autoSellMarketShards ? 'checked' : ''} /> ${esc(a.runtime?.charName || a.charName || a.username)}</label>
+          `).join('')}
+        </div>
+        <div id="mktSellStatusBox" class="note" style="margin:4px 0 6px;padding:5px 8px;border-radius:4px;background:#f1f5f9;color:#0f172a;display:none;"></div>
         <div style="margin:6px 0 4px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <span style="font-weight:600;font-size:12px;">Danh sách bộ HKMP NGOẠI TRỪ (tích = KHÔNG BÁN trên cả 6 acc):</span>
           <button type="button" class="sm" id="btnMktExAll">Chọn hết</button>
@@ -1663,7 +1674,46 @@ function bindHkmpShardEvents() {
 
   const mktExAllBtn = document.getElementById('btnMktExAll');
   const mktExNoneBtn = document.getElementById('btnMktExNone');
+  const mktAccAllBtn = document.getElementById('btnMktAccAll');
+  const mktAccNoneBtn = document.getElementById('btnMktAccNone');
   const mktSellBtn = document.getElementById('btnScanSellMarketShards');
+  const mktStatusBox = document.getElementById('mktSellStatusBox');
+  const showMktStatus = (msg) => {
+    if (!msg) return;
+    if (mktStatusBox) {
+      mktStatusBox.textContent = msg;
+      mktStatusBox.style.display = 'block';
+    }
+    toast(msg);
+  };
+  document.querySelectorAll('.mktAccEnable').forEach((el) => {
+    el.onchange = async () => {
+      try {
+        await api('/api/market-sell-shards/accounts', 'POST', { enabled: Boolean(el.checked), accountIds: [el.value] });
+        showMktStatus(el.checked ? '✅ Đã bật tự động bán mảnh Chợ cho tài khoản vừa chọn.' : '⏸️ Đã tắt tự động bán mảnh Chợ cho tài khoản vừa chọn.');
+      } catch (e) {
+        showMktStatus(`⚠️ Lỗi cập nhật tài khoản: ${e.message}`);
+      }
+    };
+  });
+  if (mktAccAllBtn) mktAccAllBtn.onclick = async () => {
+    document.querySelectorAll('.mktAccEnable').forEach((el) => { el.checked = true; });
+    try {
+      await api('/api/market-sell-shards/accounts', 'POST', { enabled: true });
+      showMktStatus('✅ Đã bật tự động bán mảnh Chợ cho tất cả tài khoản (tự động quét mỗi 5 giây & bắt tin chat tức thì).');
+    } catch (e) {
+      showMktStatus(`⚠️ Lỗi bật tất cả: ${e.message}`);
+    }
+  };
+  if (mktAccNoneBtn) mktAccNoneBtn.onclick = async () => {
+    document.querySelectorAll('.mktAccEnable').forEach((el) => { el.checked = false; });
+    try {
+      await api('/api/market-sell-shards/accounts', 'POST', { enabled: false });
+      showMktStatus('⏸️ Đã tắt tự động bán mảnh Chợ cho tất cả tài khoản.');
+    } catch (e) {
+      showMktStatus(`⚠️ Lỗi tắt tất cả: ${e.message}`);
+    }
+  };
   if (mktExAllBtn) mktExAllBtn.onclick = () => {
     document.querySelectorAll('.mktExGrp').forEach((el) => { el.checked = true; });
     collectConfigForm();
@@ -1684,13 +1734,12 @@ function bindHkmpShardEvents() {
           dirtySettings = false;
         }
         const r = await api('/api/market-sell-shards/scan', 'POST');
-        if (r.sold > 0) {
-          toast(`💰 Đã bán ${r.sold} đơn mảnh HKMP (+${(r.earnedNet || 0).toLocaleString('vi-VN')} KNB sau phí 3%)`);
-        } else {
-          toast(`🛒 Quét ${r.ordersFound || 0} đơn (${r.validOrders || 0} đơn đạt giá/ngoại trừ) — chưa có acc khớp bán.`);
-        }
+        const msg = r.message || (r.sold > 0
+          ? `💰 Đã bán ${r.sold} đơn mảnh HKMP (+${(r.earnedNet || 0).toLocaleString('vi-VN')} KNB sau phí 3%).`
+          : `🛒 Đã quét ${r.ordersFound || 0} đơn (${r.validOrders || 0} đơn đạt giá/ngoại trừ) — chưa có acc khớp bán.`);
+        showMktStatus(msg);
       } catch (e) {
-        toast(`Lỗi quét bán mảnh: ${e.message}`);
+        showMktStatus(`⚠️ Lỗi quét bán mảnh: ${e.message}`);
       } finally {
         mktSellBtn.textContent = oldTxt;
         mktSellBtn.disabled = false;

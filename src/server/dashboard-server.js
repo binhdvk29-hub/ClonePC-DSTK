@@ -424,6 +424,13 @@ export function createDashboardServer({ store, coordinator, shutdownToken = '', 
         broadcast('state', coordinator.getDashboardSnapshot());
         return sendJson(res, r.ok ? 200 : 400, r);
       }
+      if (m === 'POST' && p === '/api/market-sell-shards/accounts') {
+        const body = await readJsonBody(req).catch(() => ({}));
+        const ids = Array.isArray(body?.accountIds) ? body.accountIds : null;
+        const r = await coordinator.setMarketSellShardsForAccounts(Boolean(body?.enabled), ids);
+        broadcast('state', coordinator.getDashboardSnapshot());
+        return sendJson(res, 200, r);
+      }
       if (m === 'POST' && p === '/api/vuotai/refresh') {
         const vuotAi = await coordinator.refreshVuotAiState();
         broadcast('state', coordinator.getDashboardSnapshot());

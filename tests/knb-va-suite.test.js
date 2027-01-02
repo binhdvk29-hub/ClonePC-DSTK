@@ -98,6 +98,10 @@ test('pickGoldSetShareTransfers assembles complete An Bang set across accounts a
   assert.equal(plan[0].toAccountId, 'main');
   assert.deepEqual(plan[0].itemUids, ['c1_4']);
   assert.equal(plan[0].kim, 50);
+
+  // Skip unprofitable gold set transfers when mailGoldFee >= set kim reward
+  const skippedLoss = pickGoldSetShareTransfers(snaps, { enabledSetIds: ['an_bang'], manual: true, mailGoldFee: 50 });
+  assert.equal(skippedLoss.length, 0);
 });
 
 test('ConfigStore records daily KNB ledger, dedupes WB 1M slots, and resets cleanly on rollover', () => {

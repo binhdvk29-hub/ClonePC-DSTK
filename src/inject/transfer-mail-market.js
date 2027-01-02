@@ -71,11 +71,19 @@ export function buildCloneSendMailScript({
     var curKnb = Math.max(0, Number(charObj.knb) || 0);
     var curGold = Math.max(0, Number(charObj.gold) || 0);
 
+    var knbFeeOf = function (amt) { return amt > 0 ? Math.ceil(amt * 5 / 100) : 0; };
+    var maxSendableKnb = function (avail) {
+      var a = Math.max(0, Math.floor(avail * 100 / 105));
+      while (a > 0 && a + knbFeeOf(a) > avail) a--;
+      while (a + 1 + knbFeeOf(a + 1) <= avail) a++;
+      return a;
+    };
     var sendKnb = 0;
     var extraKeep = humanize ? (15 + Math.floor(Math.random() * 106)) : 0;
-    if (wantKnb && curKnb - (${keepNum} + extraKeep) >= ${threshNum}) {
-      var rawSend = Math.floor(curKnb - ${keepNum} - extraKeep);
-      sendKnb = (humanize && rawSend >= 100) ? Math.floor(rawSend / 10) * 10 : rawSend;
+    var availKnb = Math.max(0, Math.floor(curKnb - (${keepNum} + extraKeep)));
+    var maxSendKnb = maxSendableKnb(availKnb);
+    if (wantKnb && maxSendKnb >= ${threshNum}) {
+      sendKnb = (humanize && maxSendKnb >= 100) ? Math.floor(maxSendKnb / 10) * 10 : maxSendKnb;
     }
     var sendGold = 0;
     if (wantGold && curGold >= 100000) {
@@ -129,11 +137,13 @@ export function buildCloneSendMailScript({
       });
     }
 
+    var sentKnbFee = knbFeeOf(sendKnb);
     return {
       ok: true,
       skipped: false,
-      knbAfter: Math.max(0, curKnb - sendKnb),
+      knbAfter: Math.max(0, curKnb - sendKnb - sentKnbFee),
       sentKnb: sendKnb,
+      knbFee: sentKnbFee,
       sentGold: sendGold,
       sentItems: itemUids.length
     };

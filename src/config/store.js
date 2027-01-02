@@ -369,7 +369,7 @@ export function isLegacyDefaultTransferCategories(list) {
 
 export function defaultTransferConfig() {
   return {
-    enabled: true,
+    enabled: false,
     mode: 'MAIL', // 'MAIL' (recommended, zero snipe risk) | 'MARKET'
     routeMode: 'DIRECT_MAIN', // 'DIRECT_MAIN' | 'PROXY_CAPTAIN'
     captainAutoForward: false,
@@ -379,7 +379,7 @@ export function defaultTransferConfig() {
     sendKnbThreshold: 1000,
     categories: ['knb'],
     intervalMinutes: 60,
-    transferAfterDaily: true
+    transferAfterDaily: false
   };
 }
 

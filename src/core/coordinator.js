@@ -100,7 +100,8 @@ export function pickGoldSetShareTransfers(snapshots, {
   now = Date.now(),
   sentAtMap = new Map(),
   cooldownMs = 15 * 60_000,
-  maxTransfers = manual ? 10 : 3
+  maxTransfers = manual ? 10 : 3,
+  mailGoldFee = 0
 } = {}) {
   const list = Array.isArray(snapshots) ? snapshots : [];
   if (list.length < 2) return [];
@@ -227,6 +228,8 @@ export function pickGoldSetShareTransfers(snapshots, {
         picks.push(best);
       }
       if (!possible) break;
+      const feePerPiece = Math.max(0, Number(mailGoldFee) || 0);
+      if (feePerPiece > 0 && picks.length * feePerPiece >= setDef.kim) break;
 
       // Reserve receiver's own pieces and donor pieces
       for (const nm of allNames) {
@@ -4716,11 +4719,32 @@ export class Coordinator extends EventEmitter {
       if (snaps.length < 2 || enabledSets.size === 0) {
         return { ok: true, sent: 0, exchanged: 0, kim: 0, reason: 'no_pieces' };
       }
+      let mailGoldFee = 0;
+      for (const { handle } of running) {
+        try {
+          const feeVal = await handle.evaluate(
+            `(async function(){
+              try {
+                if (typeof localTradeApi !== 'function') return 0;
+                const opt = await localTradeApi('/api/market/options');
+                return Number(opt && opt.rules && opt.rules.mailGold) || 0;
+              } catch (_) { return 0; }
+            })()`,
+            true,
+            5000
+          );
+          if (Number(feeVal) > 0) {
+            mailGoldFee = Number(feeVal);
+            break;
+          }
+        } catch {}
+      }
       const plan = pickGoldSetShareTransfers(snaps, {
         enabledSetIds: [...enabledSets],
         manual,
         now,
-        sentAtMap: this._goldSetShareSentAt
+        sentAtMap: this._goldSetShareSentAt,
+        mailGoldFee
       });
       if (!plan.length) {
         return { ok: true, sent: 0, exchanged: 0, kim: 0, reason: 'no_complete_set' };
@@ -5476,11 +5500,26 @@ export class Coordinator extends EventEmitter {
         for (const { target, item } of cls.toSendDirect) {
           ensureTargetBucket(target).readyPacked.push(item);
         }
+        let skippedSmallLoose = 0;
         for (const s of (snap.shards || [])) {
           if (!matchesHkmpFilter(s, normFilter)) continue;
           const t = pickTargetForItem(snap, s.faction);
           if (!t) continue;
+          if (!hasFilter) {
+            const nm = String(s.name || '').trim();
+            const cnt = Math.max(0, Math.floor(Number(s.count) || 0));
+            const info = combinedMap.get(nm);
+            const cost = Math.max(0, Number(s.cost) || 0, info?.cost || 0);
+            const canCraftNow = cost > 0 && (info?.total || cnt) >= cost;
+            if (!canCraftNow && cnt < 5) {
+              skippedSmallLoose++;
+              continue;
+            }
+          }
           ensureTargetBucket(t).rawShards.push(s);
+        }
+        if (skippedSmallLoose > 0) {
+          this._log(snap.accountId, `💡 [Dồn HKMP] ${snap.username}: giữ lại ${skippedSmallLoose} loại mảnh rời (<5 mảnh, chưa đủ ghép) để tiết kiệm phí gửi gói.`, 'info');
         }
 
         if (cls.toUnpackSelf.length === 0 && cls.toUnlockRepack.length === 0 && allTargetsMap.size === 0) continue;
